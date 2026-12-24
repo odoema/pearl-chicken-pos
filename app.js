@@ -1,13 +1,13 @@
 const $=id=>document.getElementById(id),money=n=>'UGX '+n.toLocaleString('en-US')
 const shops={'Bugolobi':788239367,Bukoto:788234896,Entebbe:770325521,Gayaza:788234913,Kabalagala:788234936,Kansanga:770321194,Kawempe:770327356,Kireka:770327665,Kisaasi:788234061,Luzira:788418504,Mukono:788234792,Nakulabye:788413457,Nansana:788234044,Ntinda:788234942,'Old Kampala':771201263,Wandegeya:771201263,Nateete:0,Kyaliwajala:0}
 const products=[
-['Griller Plate','0.96–1.19 kg',14300,0,1],['Drumstick Plate','500 g',11000,1,2],['Wings Plate','500 g',8100,2,2],['Breast Fillet Plate','500 g',12900,3,2],['Thighs Plate','500 g',6200,4,2],['Standard Plate','1.2–1.39 kg',16900,9,1],['Muchomo Plate','1.4–1.69 kg',20800,10,1],['Giant Plate','1.7–1.99 kg',24700,11,1],['Whole Legs Plate','1 kg',12900,5,2],['Breast Fillet Plate','1 kg',24500,3,2],['Mixed Portions Bag','1 kg',13800,6,3],['Gizzards Plate','500 g',9100,8,4],['Liver Plate','500 g',4800,7,4],['Unbranded Bags','2 kg',32500,12,3],['Soup Pack','5 kg',7900,13,3]]
+['Griller Plate','0.96–1.19 kg',14300,0,1],['Drumstick Plate','500 g',11000,1,2],['Wings Plate','500 g',8100,2,2],['Breast Fillet Plate','500 g',12900,3,2],['Thighs Plate','500 g',6200,4,2],['Standard Plate','1.2–1.39 kg',16900,9,1],['Muchomo Plate','1.4–1.69 kg',20800,10,1],['Giant Plate','1.7–1.99 kg',24700,11,1],['Whole Legs Plate','1 kg',12900,5,2],['Breast Fillet Plate','1 kg',24500,3,2],['Mixed Portions Bag','1 kg',13800,6,3],['Gizzards Plate','500 g',9100,8,4],['Liver Plate','500 g',4800,7,4],['Unbranded Bags','2 kg',32500,12,3]]
 const demo=location.hostname.endsWith('github.io'),branch=$('branch'),modal=$('modal')
-let pos=false,filter=0,carts=[{},{}],cart=carts[0],total=0,shop=localStorage.shop||'Mukono',promptInstall
+let pos=false,filter=0,carts=[{},{}],cart=carts[0],total=0,shop=Object.hasOwn(shops,localStorage.shop)?localStorage.shop:'Mukono',promptInstall
 branch.innerHTML=Object.keys(shops).map(s=>'<option>'+s+'</option>').join('')
 branch.value=shop
 branch.onchange=()=>{shop=localStorage.shop=branch.value;render()}
-$('mode').onclick=()=>{pos=!pos;cart=carts[+pos];render()}
+$('mode').onclick=()=>{if(!pos&&!demo&&!confirm('Use a dedicated staff device. Till history is visible to anyone using this browser and will be lost if browser data is cleared. Continue?'))return;pos=!pos;cart=carts[+pos];render()}
 function menu(){
 $('filters').innerHTML=['All items','Whole chicken','Chicken cuts','Packs','Offal'].map((s,i)=>'<button class="'+(filter===i?'active':'')+'" onclick="filter='+i+';menu()">'+s+'</button>').join('')
 $('grid').innerHTML=products.map(([s,w,p,k,c],i)=>(filter&&filter!==c)||!(s+' '+w).toLowerCase().replaceAll(' ','').includes($('search').value.toLowerCase().replaceAll(' ',''))?'':`<article onclick="change(${i},1)"><figure style="background-position:${k%4*100/3}% ${Math.floor(k/4)*100/3}%"></figure><h3>${s}</h3><small>${w}</small><div class=row>${money(p)}<button class=push aria-label="Add ${s} ${w}">+</button></div></article>`).join('')||'No matches. Try another cut or weight.'
