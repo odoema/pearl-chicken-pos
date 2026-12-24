@@ -24,7 +24,7 @@ node seed.cjs --publish
 npx firebase deploy --only hosting --project $env:FIREBASE_PROJECT
 ```
 
-Stop if any command fails. The 26 rules simulations require the Firebase Rules API. The seed and test utilities use the pinned firebase-tools package and its signed-in account. The seed writes all 18 managementDemo documents in a single create-only commit and then compares them with the source. An existing snapshot prevents overwrite. The administrator starts in demo mode so seed before presenting.
+Stop if any command fails. The 41 rules simulations require the Firebase Rules API. The seed and test utilities use the pinned firebase-tools package and its signed-in account. The seed writes all 18 managementDemo documents in a single create-only commit and then compares them with the source. An existing snapshot prevents overwrite. The administrator starts in demo mode so seed before presenting.
 
 ## Code map
 
@@ -55,3 +55,19 @@ Google authentication uses memory-only sessions. A reload signs staff out. The a
 Test an unassigned account, a branch staff account and the administrator before rollout. Check that staff cannot select another branch, that a demo sale disappears after sign-out and that real records are unchanged. Reconcile any uncertain sale against daily close before retrying. Use Firebase Hosting release history for rollback and redeploy the previous reviewed rules separately if needed. Removing demo access from rules hides snapshots without deleting any data.
 
 The public demo uses a separate code path at the repository root. Never put service credentials in either build. For production, enforce totals server-side, add audited corrections, monitor quotas and define retention and recovery procedures.
+
+## Inventory walkthrough
+
+The administrator dashboard starts in demo mode. The rolling seven-day receipts determine each product's starting demand. The inventory module builds a repeatable snapshot for all 18 branches with 19 product and weight combinations each, 18 completed transfers and separate batches. Demo edits reset on exit or sign-out. Live inventory starts empty.
+
+1. Click **Low stock**, **Expiring in 0–3 days** or **Expired**. Each count opens a filtered list. Search by product or lot. The threshold counts sellable packs per branch and product. Expired packs are excluded.
+2. Choose **Manage** to receive stock, change the threshold, record a write-off or confirm a completed transfer. Check the printed expiry date and product label. For transfers, confirm after physical receipt. Both branches change in one transaction. There is no in-transit state.
+3. Open the till and sell a product. Stock is checked before payment and again at commit. A receipt and its deductions are saved together. The earliest eligible expiry is used first, including the labelled expiry date in Kampala time. Operators remain responsible for condition, storage and earlier withdrawal. A basket can touch up to 24 lots. A pickup ticket alone never reduces stock.
+4. Return to the dashboard and select a row of the stock heatmap. The available and expiry figures always reflect current stock, regardless of sales period. Select **Movements** for recent receipts, transfers, write-offs and threshold edits. Sale deductions are listed on the sales receipts.
+
+### Technical notes
+
+- Run `node inventory-test.mjs` from the pilot folder. The module tests earliest-expiry allocation, insufficient and expired stock, transfer conservation and demo coverage. Run `node rules-test.cjs` against a configured project for 41 authorization cases.
+- `inventory/{branch}` holds batch metadata, counts, reorder thresholds and the latest 60 management movements. `inventoryEvents/{id}` records administrator movements. Staff read their assigned branch and can reduce quantities only with a linked sale. Administrator operations are trusted. Before high-volume rollout, load-test branch document contention and size and move validation of prices, dates and batch allocations to trusted server code.
+- Alerts are in-app. Staff must reconnect before recording sales. Check daily close before retrying a payment if the network fails. No background emails or push notifications are sent.
+

@@ -14,7 +14,8 @@ for(const b of ['Mukono','Bukoto']){
  test('staff@example.org','branches/'+b+'/orders/1',b==='Mukono')
  test('staff@example.org','branches/'+b+'/sales/1',b==='Mukono',true,'create')
  testCases.at(-1).request.time='2026-12-24T00:00:00Z'
- testCases.at(-1).request.resource={data:{uid:'u',shop:b,id:'1',total:100,items:['x'],change:0,method:'Cash',paidAt:'2026-12-24T00:00:00Z'}}
+ testCases.at(-1).request.resource={data:{uid:'u',shop:b,id:'1',total:100,items:['x'],ids:['a'],change:0,method:'Cash',paidAt:'2026-12-24T00:00:00Z'}}
+ testCases.at(-1).functionMocks.push({function:'getAfter',args:[{anyValue:{}}],result:{value:{data:{lastSale:'1',updated:'2026-12-24T00:00:00Z',ids:['a']}}}})
 }
 test('staff@example.org','staff/staff@example.org',false,true,'update')
 test('staff@example.org','merchants/Mukono',false,true,'update')
@@ -26,8 +27,22 @@ test(null,'managementDemo/Mukono',false)
 test('staff@example.org','managementDemo/Mukono',false)
 test('owner@example.invalid','managementDemo/Mukono',true)
 test('owner@example.invalid','managementDemo/Mukono',false,true,'update')
+for(const email of [null,'staff@example.org','owner@example.invalid']){
+ test(email,'inventory/Mukono',!!email)
+ test(email,'inventory/Bukoto',email==='owner@example.invalid')
+ test(email,'inventory/Mukono',email==='owner@example.invalid',true,'create')
+ test(email,'inventoryEvents/1',email==='owner@example.invalid')
+}
+for(const n of [3,7,-1]){
+ test('staff@example.org','inventory/Mukono',n===3,true,'update')
+ const c=testCases.at(-1),time='2026-12-24T00:00:00Z'
+ c.resource={data:{qty:{a:5}}}
+ c.request.time=time
+ c.request.resource={data:{qty:{a:n},ids:['a'],lastSale:'1',updated:time}}
+ c.functionMocks.push({function:'getAfter',args:[{anyValue:{}}],result:{value:{data:{paidAt:time,uid:'u',ids:['a']}}}})
+}
 const r=(await client('firebaserules','v1').post(path+':test',{source,testSuite:{testCases}})).body
-console.log(r.issues,r.testResults?.map(x=>x.state),JSON.stringify(r.testResults?.find(x=>x.state!=='SUCCESS'))?.slice(0,450))
+console.log(r.testResults?.map((x,i)=>x.state==='SUCCESS'?null:i).filter(x=>x!==null));console.log(r.issues,r.testResults?.map(x=>x.state),JSON.stringify(r.testResults?.find(x=>x.state!=='SUCCESS'))?.slice(0,450))
 if(!r.testResults?.every(x=>x.state==='SUCCESS'))process.exitCode=1
 })
 

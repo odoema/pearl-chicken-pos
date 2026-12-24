@@ -23,12 +23,15 @@ An installable ordering and branch sales pilot for Uganda. The catalogue contain
 
 Live sales are append-only through the client. Opening the dashboard in live mode reads up to seven days of sales and the current open queue. Refresh for changes. Live receipts and operational writes require connectivity. The staff queue shows the latest 50 tickets. A pickup status change does not create a sale. SMS requests must be entered by staff.
 
+## Inventory and analytics
+Use the branch stock heatmap, sales columns, payment doughnut and product bars to explore performance. Open **Manage stock** for batch quantities, expiry dates, low-stock thresholds, receipts and completed transfers. Administrators can rehearse all operations in demo mode. Live stock begins empty. See the [inventory walkthrough](pilot/README.md#inventory-walkthrough) for setup and tests.
+
 ## Reporting definitions
 
 - Sales are recorded gross UGX. Average basket is gross divided by receipt count. Payment shares reflect amounts, rounded to whole percentages.
 - The seven-day series includes today in East Africa Time. Today compared with yesterday is a partial-day comparison in live use. Queue counts include open tickets regardless of date.
 - Top products count units by product and package weight. The CSV summary follows the current branch and period. Daily close exports individual receipts with UTC timestamps.
-- Cash variance is counted cash excluding float less recorded cash sales. The pilot does not model returns, expenses, deposits, taxes, inventory or settlement fees.
+- Cash variance is counted cash excluding float less recorded cash sales. The pilot does not model returns, expenses, deposits, taxes or settlement fees.
 
 ## Deployment and source
 
@@ -37,3 +40,4 @@ See [the Firebase setup guide](pilot/README.md) for configuration, data paths, c
 ## Before using real transactions
 
 Confirm all prices, weights, branch contacts and merchant codes with management. Spring Bag, Spring Plate, Standard Bag, Muchomo Bag and Soup Pack are estimates. Photos are illustrative. Branding belongs to its respective owners. Validate the reconciliation workflow, independent price checks, staff permissions, privacy, backups and local accounting requirements before commercial rollout. No ERP or payment provider integration is implied.
+

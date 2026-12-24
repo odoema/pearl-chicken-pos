@@ -33,11 +33,12 @@ $('sum').textContent=money(total)
 $('mobile').textContent=(pos?'Review sale':'View basket')+' ('+count+') · '+money(total)
 $('checkout').disabled=!count
 $('checkout').textContent=pos?(inDemo()?'Simulate payment':'Take payment'):'Review order →'
-$('extra').innerHTML=(count?'<button class=full onclick="cart=carts[+pos]={};render()">Clear basket</button>':'')+(pos?'<button class=full onclick="queueView()">Pickup queue</button><button class=full onclick="report()">Daily close & receipts</button>'+(isManager()?'<button class="full dark" onclick="dashboard(true)">Sales dashboard</button>'+(inDemo()?'':'<button class="full dark" onclick="manage()">Manage branch</button>'):'')+' <small>'+(inDemo()?'DEMO · Changes reset on exit':'Shared branch records')+'</small>':'')
+$('extra').innerHTML=(count?'<button class=full onclick="cart=carts[+pos]={};render()">Clear basket</button>':'')+(pos?'<button class=full onclick="inventory()">Inventory & alerts</button><button class=full onclick="queueView()">Pickup queue</button><button class=full onclick="report()">Daily close & receipts</button>'+(isManager()?'<button class="full dark" onclick="dashboard(true)">Sales dashboard</button>'+(inDemo()?'':'<button class="full dark" onclick="manage()">Manage branch</button>'):'')+' <small>'+(inDemo()?'DEMO · Changes reset on exit':'Shared branch records')+'</small>':'')
 }
 function show(title,body){modal.innerHTML='<div class=row><h2>'+title+'</h2><button class=push onclick="modal.close()">×</button></div><hr>'+body;modal.showModal()}
 function summary(){return '<p>'+lines(cart).join('<br>')+'</p><h3>'+shop+' · '+money(total)+'</h3>'}
-$('checkout').onclick=()=>{
+$('checkout').onclick=async()=>{
+if(pos){$('checkout').disabled=true;const ok=await stockCheck();$('checkout').disabled=!total;if(!ok)return}
 if(pos&&Object.keys(cart).some(estimate)&&!confirm('This basket includes estimated prices. Has the branch confirmed these amounts?'))return;if(!pos){
 const phone='+256'+(shops[shop]||713243632),body=['Pickup request · '+shop,...lines(cart),money(total),'Please confirm availability, price and pickup time.'].join('\n')
 show('Review pickup',summary()+(demo?'<p>Demo only. No request will be sent.</p>':'<p>Send the prepared SMS to '+(shops[shop]?shop:'the central office')+' and wait for confirmation. Pay at pickup. SMS charges may apply.</p><a class="red full" href="sms:'+phone+(/iPhone|iPad/.test(navigator.userAgent)?'&':'?')+'body='+encodeURIComponent(body)+'">Open SMS</a><a class=full href="tel:'+phone+'">Call '+phone+'</a><button class="full dark" onclick="wallet()">MTN MoMo / Airtel Money</button><button class=full id=copy>Copy request</button>'))
@@ -51,12 +52,12 @@ let id=crypto.randomUUID().slice(0,13),r={id,shop,date:new Date().toLocaleString
 if(!navigator.onLine)return alert('Reconnect before recording payment.')
 modal.querySelectorAll('button,input,select').forEach(e=>e.disabled=true)
 modal.oncancel=e=>e.preventDefault()
-try{await saveSale(r)}catch{modal.oncancel=null;modal.close();return alert('Save not confirmed. Check daily close before retrying.')}
+try{await saveSale(r)}catch(e){modal.oncancel=null;modal.close();return alert(e.inventory?e.message:'Save not confirmed. Check daily close before retrying.')}
 modal.oncancel=null
 cart=carts[1]={};render();receipt(r)}
 }
 function escapeText(s){let d=document.createElement('div');d.textContent=s;return d.innerHTML}
-function receipt(r){show((inDemo()?'Demo · ':'')+'Pearl Chicken','<p>'+escapeText(r.shop+' · '+r.date+' · '+r.id)+'</p>'+r.items.map(escapeText).join('<br>')+'<hr><b>'+escapeText(r.method)+' · '+money(r.total)+'</b><p>Change '+money(r.change)+'</p><button class="dark full" onclick="print()">Print receipt</button>')}
+function receipt(r){show((inDemo()?'Demo · ':'')+'Pearl Chicken','<p>'+escapeText(r.shop+' · '+r.date+' · '+r.id)+'</p>'+r.items.map(escapeText).join('<br>')+(r.alerts?.length?'<p class=danger>Low stock<br>'+r.alerts.map(escapeText).join('<br>')+'</p>':'')+(r.batches?'<p>Batches · '+r.batches.map(escapeText).join(', ')+'</p>':'')+'<hr><b>'+escapeText(r.method)+' · '+money(r.total)+'</b><p>Change '+money(r.change)+'</p><button class="dark full" onclick="print()">Print receipt</button>')}
 window.onbeforeinstallprompt=e=>{e.preventDefault();promptInstall=e}
 $('install').onclick=async()=>{if(promptInstall){await promptInstall.prompt();promptInstall=null}else show('Install Pearl Chicken','<p>On iPhone, open Safari and tap Share → Add to Home Screen. On Android or desktop, open the browser menu and select Install app or Add to Home screen if available.</p>')}
 document.querySelector('header').insertAdjacentHTML('afterend','<div style="background:#ffcf42;text-align:center;padding:7px">Management pilot · Confirm prices and availability before paying</div>')
