@@ -1,0 +1,1 @@
+{"hosting": {"public": "live", "ignore": ["**/.*"], "headers": [{"source": "**", "headers": [{"key": "Cache-Control", "value": "no-cache"}]}]}, "firestore": {"rules": "firestore.rules", "location": "africa-south1", "database": "(default)"}}
