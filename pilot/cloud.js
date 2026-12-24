@@ -82,11 +82,15 @@ window.queueView=run(async()=>{
  if(!pos)return
  show((sample?'DEMO · ':'')+shop+' pickups','<small>Latest 50 staff-entered pickups · Refresh to sync</small><button class=full onclick="queueView()">Refresh</button>'+(cart&&total?'<button class="full dark" id=hold>Save basket as pickup · '+money(total)+'</button>':'')+docs.map(d=>{let r=d.data();return '<hr><b>'+safe(d.id.slice(0,6))+' · '+money(r.total)+'</b><p>'+r.items.map(safe).join('<br>')+'</p><select class=status>'+['Received','Preparing','Ready','Collected','Cancelled'].map(s=>'<option '+(r.status===s?'selected':'')+' '+(s==='Received'?'disabled':'')+'>'+s+'</option>').join('')+'</select>'}).join(''))
  if($('hold'))$('hold').onclick=run(async()=>{const d=doc(coll('orders'));$('hold').disabled=true;if(sample)sample[shop].orders.unshift({id:d.id.slice(0,6),items:lines(cart),total,status:"Received"});else await setDoc(d,{uid:auth.currentUser.uid,items:lines(cart),total,status:'Received',created:serverTimestamp()});cart=carts[1]={};render();queueView()})
+ modal.querySelectorAll('.status').forEach((el,i)=>{
+ const a=document.createElement('button');a.textContent='Print pickup ticket';a.className='full';el.after(a)
+ a.onclick=()=>{const r=docs[i].data();show(workspace()+' · Pickup ticket','<h3>'+safe(shop)+'</h3><p>'+safe(docs[i].id)+' · '+safe(r.status)+'</p>'+r.items.map(safe).join('<br>')+'<h3>'+money(r.total)+'</h3><p>Pickup request only · Payment unverified</p><button class=full onclick="print()">Print / Save PDF</button>')}
+ })
  modal.querySelectorAll('.status').forEach((el,i)=>el.onchange=run(async()=>{if(sample)docs[i].ref.status=el.value;else await updateDoc(docs[i].ref,{status:el.value});queueView()}))
 })
 $('mode').disabled=false
 
-let sample=null,liveData=null,focusShop='',period=1
+let sample=null,liveData=null
 const board=document.createElement('div')
 board.id='board'
 document.body.append(board)
@@ -94,7 +98,7 @@ const sumRows=rows=>rows.reduce((a,x)=>a+x.total,0)
 const kDay=(i=0)=>new Date(Date.now()-86400000*i).toLocaleDateString('sv-SE',{timeZone:'Africa/Kampala'})
 const emptyBoard=()=>{board.replaceChildren();board.hidden=true;document.querySelector('main').hidden=false;branch.disabled=pos&&!admin}
 window.inDemo=()=>!!sample
-window.clearBoard=()=>{sample=null;stockDemo=null;liveData=null;focusShop='';emptyBoard()}
+window.clearBoard=()=>{disposeAnalytics();sample=null;stockDemo=null;liveData=null;emptyBoard()}
 window.flipDemo=run(async()=>{
  if(!admin||!pos)return
  if(total&&!confirm('Clear the current basket and change workspaces?'))return
@@ -111,63 +115,13 @@ window.flipDemo=run(async()=>{
  const t=new Date(Date.parse(kDay(r.day)+'T00:00:00+03:00')+r.minute*60000)
  r.date='DEMO · '+t.toLocaleString('en-GB',{timeZone:'Africa/Kampala'});r.paidAt={toDate:()=>t}
  }}
- cart=carts[1]={};focusShop='';period=1;render();await dashboard()
+ disposeAnalytics();cart=carts[1]={};render();await dashboard();scrollTo(0,0)
 })
 window.openTill=b=>{
  if(b&&b!==shop&&total&&!confirm('Clear basket and switch branch?'))return
  if(b&&b!==shop){shop=branch.value=b;cart=carts[1]={}}
- emptyBoard();render();scrollTo(0,0)
+ requestId++;emptyBoard();render();scrollTo(0,0)
 }
-window.pickBranch=b=>{focusShop=b;dashboard()}
-window.dashboard=run(async(refresh=false)=>{
- if(!admin||!pos)return
- modal.close();$('basket').classList.remove('open');branch.disabled=true
- document.querySelector('main').hidden=true;board.hidden=false
- if(!sample&&(!liveData||refresh||liveData.day!==kDay())){
- board.innerHTML='<p>Loading live branch totals…</p><button onclick="openTill()">Return to till</button>'
- const start=new Date(kDay(6)+'T00:00:00+03:00')
- const pairs=await Promise.all(Object.keys(shops).map(async b=>{
- const base=type=>collection(db,'branches',b,type)
- const [sales,orders]=await Promise.all([getDocs(query(base('sales'),where('paidAt','>=',start))),getDocs(query(base('orders'),where('status','in',['Ready','Received','Preparing'])))])
- return [b,{sales:sales.docs.map(d=>{const r=d.data();return {...r,day:Math.round((Date.parse(kDay())-Date.parse(r.paidAt.toDate().toLocaleDateString('sv-SE',{timeZone:'Africa/Kampala'})))/86400000)}}),orders:orders.docs.map(d=>d.data())}]
- }))
- if(!pos||!admin||sample)return
- liveData={day:kDay(),data:Object.fromEntries(pairs)}
- }
- const data=sample||liveData.data
- const names=focusShop?[focusShop]:Object.keys(shops)
- const inventoryData=await stockMap(names)
- if(!pos||!admin||board.hidden)return
- const week=names.flatMap(b=>data[b].sales),rows=week.filter(x=>x.day<period),gross=sumRows(rows)
- const pending=b=>data[b].orders.filter(x=>['Ready','Received','Preparing'].includes(x.status)).length
- const trend=Array.from({length:7},(_,i)=>sumRows(week.filter(x=>x.day===6-i)))
- const counts={}
- for(const r of rows)for(const s of r.items){
- const match=String(s).match(/^(\d+) × (.*?) — /)
- if(match)counts[match[2]]=(counts[match[2]]||0)+Number(match[1])
- }
- const rank=Object.keys(shops).map(b=>[b,sumRows(data[b].sales.filter(x=>x.day<period))]).sort((a,b)=>b[1]-a[1])
- const meter=(v,max)=>'<div class=meter><i style="width:'+100*v/Math.max(max,1)+'%"></i></div>'
- const products=Object.entries(counts).sort((a,b)=>b[1]-a[1]).slice(0,6)
- const delta=trend[5]?((trend[6]/trend[5]-1)*100).toFixed(1)+'% vs yesterday':'No previous sales'
- board.innerHTML=`<div class="row tools"><h1>Sales overview</h1><button class=push onclick="flipDemo()">${sample?'Switch to live':'Open demo'}</button><button class=dark onclick="openTill('${focusShop||shop}')">Open ${focusShop||shop} till →</button></div>
- <div class="row tools"><b class=label>${sample?'DEMO · Simulated figures':'LIVE · Recorded sales'}</b><select id=scope aria-label="Dashboard branch"><option value="">All 18 branches</option>${Object.keys(shops).map(b=>'<option>'+b+'</option>').join('')}</select><select id=days aria-label="Report period"><option value=1>Today</option><option value=7>Last 7 days</option></select><span>${kDay()} · EAT</span>${sample?'':'<button onclick="dashboard(true)">Refresh</button>'}<button onclick="overviewCsv()">Export CSV</button></div>
- <div class=metrics>${[['Sales · UGX',gross.toLocaleString('en-US'),period===1?delta:'Seven days including today'],['Receipts',rows.length.toLocaleString('en-US'),'Paid sales'],['Average basket',money(rows.length?Math.round(gross/rows.length):0),'Per receipt'],['Open pickups',names.reduce((n,b)=>n+pending(b),0),'Current queue · all dates']].map(([k,v,n])=>'<article>'+k+'<strong>'+v+'</strong><span>'+n+'</span></article>').join('')}</div>
- <div class=chartPair><article><h2>Sales over seven days</h2><small>UGX · Select a day to see the total</small>${columns(trend)}</article>
- <article><h2>Payment mix</h2><small>Share of sales value · Select a method for receipt count</small>${donut(rows,gross)}</article></div>
- ${stockPanel(inventoryData,names)}
- <div class=panels><div><article><h2>Top products</h2><small>Units sold · Selected period</small>${products.map(([s,n])=>'<div class=sku><div class=row>'+safe(s)+'<b class=push>'+n+'</b></div>'+meter(n,products[0][1])+'</div>').join('')||'No sales in this period.'}</article>${heatmap(inventoryData,names)}</div>
- <article><h2>Branch ranking</h2><small>All branches · Select one to explore its sales</small>${rank.map(([b,n],i)=>'<button class="ranking '+(b===focusShop?'chosen':'')+'" onclick="pickBranch(\''+b+'\')"><div class=row>'+(i+1)+'. '+b+'<b class=push>'+money(n)+'</b></div>'+meter(n,rank[0][1])+'</button>').join('')}</article></div>`
- $('scope').value=focusShop;$('scope').onchange=e=>pickBranch(e.target.value)
- $('days').value=period;$('days').onchange=e=>{period=Number(e.target.value);dashboard()}
- window.overviewCsv=()=>{
- const a=document.createElement('a')
- a.href=URL.createObjectURL(new Blob([['Workspace,Branch,Days,Receipts,UGX,Open pickups',...names.map(b=>{let sales=data[b].sales.filter(x=>x.day<period);return [sample?'DEMO':'LIVE',b,period,sales.length,sumRows(sales),pending(b)].join(',')})].join('\r\n')],{type:'text/csv'}))
- a.download=(sample?'DEMO-':'Live-')+kDay()+'-branches.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
- }
- scrollTo(0,0)
-})
-
 import {runTransaction} from 'firebase/firestore/lite'
 import {blank,receive,deduct,transfer,details,seedInventory,label} from './inventory.mjs'
 let stockDemo=null
@@ -240,7 +194,7 @@ const shift=async(b,other,action)=>{
   })
  }
 }
-const logLine=e=>'<p class=movement><b>'+safe(e.type)+' · '+e.n+' · '+safe(skuName(e.sku))+'</b><br>'+safe(e.date+' · '+e.from+(e.to?' → '+e.to:'')+' · '+e.code)+'</p>'
+const logLine=(e,i)=>'<p class=movement><b>'+safe(e.type)+' · '+e.n+' · '+safe(skuName(e.sku))+'</b><br>'+safe(e.date+' · '+e.from+(e.to?' → '+e.to:'')+' · '+e.code)+'</p><button class=note data-note="'+i+'">Print document</button>'
 const inventoryButtons=(b,i)=>admin?'<button onclick="stockEdit(\''+b+'\','+i+')">Manage</button>':''
 const options=(arr)=>arr.map(([id,text])=>'<option value="'+safe(id)+'">'+safe(text)+'</option>').join('')
 window.stockEdit=run(async(b,i)=>{
@@ -288,21 +242,18 @@ window.inventory=run(async(b=shop,filter='all')=>{
   const f=$('invFilter').value,q=$('invFind').value.toLowerCase()
   const events=Array.from(new Map(names.flatMap(x=>map[x].log).map(e=>[e.id,e])).values()).sort((a,b)=>b.date.localeCompare(a.date)||(b.recorded||0)-(a.recorded||0))
   const matches=rows.filter(r=>(f==='all'||r[f])&&[r.b,skuName(r.i),...r.lots.map(k=>map[r.b].lots[k].code)].join(' ').toLowerCase().includes(q))
-  $('invRows').innerHTML=(f==='moves'?events.filter(e=>[e.type,e.code,e.from,e.to,skuName(e.sku)].join(' ').toLowerCase().includes(q)).map(logLine).join(''):matches.map(r=>{
+  const notes=events.filter(e=>[e.type,e.code,e.from,e.to,skuName(e.sku)].join(' ').toLowerCase().includes(q))
+  $('invRows').innerHTML=(f==='moves'?notes.map(logLine).join(''):matches.map(r=>{
    const s=map[r.b]
    return '<div class=stockLine><div class=row><div><b>'+safe(skuName(r.i))+'</b><br>'+r.b+' · <b class="'+(r.low?'danger':'')+'">'+r.available+' available'+(r.low?' · LOW':'')+'</b> · threshold '+r.limit+'</div><div class=push>'+inventoryButtons(r.b,r.i)+'</div></div>'+r.lots.map(k=>{const l=s.lots[k];return '<div class="'+(l.expiry<kDay()?'danger':l.expiry<=kDay(-3)?'amber':'')+'">'+safe(l.code)+' · '+s.qty[k]+' packs · '+(l.expiry<kDay()?'Expired ':l.expiry<=kDay(-3)?'Due soon ':'Expires ')+l.expiry+'</div>'}).join('')+'</div>'
   }).join(''))||'<p>No matching records.</p>'
+  $('invRows').querySelectorAll('.note').forEach(button=>button.onclick=()=>{
+   const e=notes[Number(button.dataset.note)]
+   show(workspace()+' · '+safe(e.type)+' note','<h3>Pearl Chicken</h3><p>'+safe(e.id)+' · '+safe(e.date)+'</p><b>'+safe(e.from+(e.to?' → '+e.to:''))+'</b><p>'+safe(skuName(e.sku))+' · '+e.n+' packs</p><p>Batch '+safe(e.code||'—')+' · Expiry '+safe(e.expiry||'—')+'</p><button class="full dark" onclick="print()">Print / Save PDF</button>')
+  })
  }
  $('invFilter').onchange=draw;$('invFind').oninput=draw;draw()
 })
-function stockPanel(map,names){
- const rows=rowsOf(map,names)
- const actions=[['Available packs',roll(rows,'available'),'all'],['Low stock · product / branch',roll(rows,'low'),'low'],['Expiring in 0–3 days',roll(rows,'soon'),'soon'],['Expired · blocked',roll(rows,'expired'),'expired']]
- const transfers=Array.from(new Map(names.flatMap(b=>map[b].log).filter(e=>e.type==='Transfer').map(e=>[e.id,e])).values()).sort((a,b)=>b.date.localeCompare(a.date)||(b.recorded||0)-(a.recorded||0))
- return '<section class=stockPanel><div class="row tools"><h2>Inventory</h2><span>Current · '+(focusShop||'All branches')+'</span><button class=push onclick="inventory(focusForStock(),\'moves\')">Movements</button><button class=dark onclick="inventory(focusForStock())">Manage stock</button></div><div class=metrics>'+actions.map(([name,n,f])=>'<button class="stockCard '+f+'" onclick="inventory(focusForStock(),\''+f+'\')">'+name+'<strong>'+n.toLocaleString('en-US')+'</strong></button>').join('')+'</div><p>Latest transfer · '+(transfers.length?safe(transfers[0].from+' → '+transfers[0].to+' · '+transfers[0].n+' × '+skuName(transfers[0].sku)+' · '+transfers[0].date):'None recorded')+'</p></section>'
-}
-window.focusForStock=()=>focusShop
-
 function donut(rows,total){
  let angle=0
  const segments=[],legend=['Cash','MTN MoMo','Airtel Money','Card'].map((method,i)=>{
@@ -312,21 +263,123 @@ function donut(rows,total){
  })
  return '<div class=split><div class=ring style="background:'+(total?'conic-gradient('+segments.join(',')+')':'#e6eaf4')+'"><div class=ringText>'+rows.length.toLocaleString('en-US')+' sales</div></div><div class=legend>'+legend.join('')+'</div></div>'
 }
-function columns(trend){
- const peak=Math.max(...trend,1)
- return '<div class=columns>'+trend.map((n,i)=>{
- const day=kDay(6-i),utc=new Date(day+'T12:00:00Z')
- return '<button title="'+day+' · '+money(n)+'" aria-label="'+day+' · '+money(n)+'" onclick="this.parentNode.nextElementSibling.textContent=this.title"><b>'+(n>=1000000?(n/1000000).toFixed(1)+'m':n>=1000?Math.round(n/1000)+'k':n)+'</b><i style="height:'+Math.max(2,128*n/peak)+'px"></i><span>'+utc.toLocaleDateString('en-GB',{weekday:'short'})+'</span></button>'
- }).join('')+'</div><div class=readout aria-live=polite>'+kDay()+' · '+money(trend[6])+'</div>'
+import {methods,sum,average,eat,nextDate,calculate,journal} from './analytics.mjs'
+let state,source,stocks,requestId=0
+const keys=Object.keys(shops)
+const resetFilters=()=>({from:kDay(6),to:kDay(),base:kDay(6),today:kDay(),branch:'',other:'',method:'',product:'',stock:'',day:'',minimum:0,multi:false,pending:false})
+function disposeAnalytics(){requestId++;source=null;stocks=null;state=null}
+const area=(title,sub,body)=>'<article><h2>'+title+'</h2><small>'+sub+'</small>'+body+'</article>'
+const workspace=()=>sample?'DEMO':'LIVE'
+function csvFile(name,rows){
+ const csv=rows.map(row=>row.map(v=>'"'+String(v).replace(/^[\s=+@-]/,"'$&").replaceAll('"','""')+'"').join(',')).join('\r\n')
+ const a=document.createElement('a')
+ a.href=URL.createObjectURL(new Blob(['\uFEFF'+csv],{type:'text/csv;charset=utf-8'}))
+ a.download=workspace()+'-'+name+'-'+(state.day||state.from)+'-'+(state.day||state.to)+'.csv'
+ a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
 }
-function heatmap(map,names){
- const data=rowsOf(map,names)
- return '<article class=heat><h2>Stock by branch</h2><small>Tap a row to see batches · Current packs</small><div class=heatLine><b>Branch</b><b>Available</b><b>Due soon</b><b>Expired</b></div>'+names.map(b=>{
- const r=data.filter(x=>x.b===b)
- return '<button class=heatLine onclick="inventory(\''+b+'\')"><b>'+b+'</b>'+['available','soon','expired'].map((key,i)=>{
- const n=roll(r,key)
+window.dashboard=run(async(refresh=false)=>{
+ if(!admin||!pos)return
+ const token=++requestId
+ if(!state)state=resetFilters()
+ modal.close();$('basket').classList.remove('open');branch.disabled=true
+ document.querySelector('main').hidden=true;board.hidden=false
+ const {from,to}=state,key=from+'/'+to
+ if(!sample&&(!liveData||refresh||liveData.key!==key)){
+ board.innerHTML='<p>Loading sales for '+from+' through '+to+'…</p><button onclick="openTill()">Return to till</button>'
+ const start=new Date(from+'T00:00:00+03:00'),end=new Date(nextDate(to)+'T00:00:00+03:00')
+ const pairs=await Promise.all(keys.map(async b=>{
+ const base=type=>collection(db,'branches',b,type)
+ const [sales,orders]=await Promise.all([getDocs(query(base('sales'),where('paidAt','>=',start),where('paidAt','<',end))),getDocs(query(base('orders'),where('status','in',['Ready','Received','Preparing'])))])
+ return [b,{sales:sales.docs.map(d=>d.data()),orders:orders.docs.map(d=>d.data())}]
+ }))
+ if(token!==requestId||!pos||!admin||sample)return
+ liveData={key,data:Object.fromEntries(pairs)}
+ }
+ const map=await stockMap(keys)
+ if(token!==requestId||!pos||!admin||board.hidden)return
+ source=sample||liveData.data
+ stocks=Object.fromEntries(keys.map(b=>[b,rowsOf(map,[b])]))
+ paint()
+})
+function paint(){
+ if(!admin||!pos||!source)return
+ const f=state,model=calculate(source,stocks,products,f)
+ const {rows,names,byBranch,units,days,pending}=model
+ const amount=sum(rows),avg=average(rows),stockRows=names.flatMap(model.stocks)
+ const national=calculate(source,stocks,products,{...f,branch:'',other:''})
+ const rank=keys.map(b=>[b,sum(national.byBranch[b])]).sort((a,b)=>b[1]-a[1])
+ const set=(k,v)=>{f[k]=v;paint()}
+ const bind=(sel,fn)=>board.querySelectorAll(sel).forEach(el=>el.onclick=()=>fn(el))
+ const metric=(key,name,value,desc,active)=>'<button class="kpi '+(active?'picked':'')+'" data-k="'+key+'" aria-pressed="'+!!active+'">'+name+'<strong>'+value+'</strong><span>'+desc+'</span></button>'
+ const stockNames={available:'Available packs',low:'Low stock · SKU / branch',soon:'Expires within 3 days',expired:'Expired packs'}
+ const pairs=[['branch',f.branch],['other',f.other],['method',f.method],['day',f.day],['stock',stockNames[f.stock]],['product',f.product&&skuName(+f.product)],['multi',f.multi&&'Multiple units'],['pending',f.pending&&'Open pickup branches'],['minimum',f.minimum&&'At least '+money(f.minimum)]]
+ const chips=pairs.filter(x=>x[1]).map(([k,v])=>'<button class=chip data-clear="'+k+'">'+safe(v)+' ×</button>').join('')
+ const dates=Object.keys(days).sort()
+ const span=Math.round((Date.parse(f.to)-Date.parse(f.from))/86400000)+1
+ const timeline=span<=31?Array.from({length:span},(_,i)=>nextDate(f.from,i)):dates
+ const peak=Math.max(1,...Object.values(days))
+ const trend=timeline.map(d=>{
+ const n=days[d]||0
+ return '<button class="'+(f.day===d?'picked':'')+'" title="'+d+' · '+money(n)+'" data-day="'+d+'"><b>'+(n>=1000000?(n/1000000).toFixed(1)+'m':n>=1000?Math.round(n/1000)+'k':n)+'</b><i style="height:'+Math.max(2,128*n/peak)+'px"></i><span>'+d.slice(5)+'</span></button>'
+ }).join('')
+ const compare=f.other?'<section class=compare><h2>Branch comparison</h2><small>Same filters · Select a branch to focus</small><div class=versus>'+names.map(b=>{
+ const r=byBranch[b],s=model.stocks(b)
+ return '<button data-branch="'+b+'"><h2>'+b+'</h2>'+[['Sales',money(sum(r))],['Receipts',r.length],['Average',money(average(r))],['Open pickups',pending(b)],['Packs available',roll(s,'available')],['Low stock',roll(s,'low')],['Due soon',roll(s,'soon')],['Expired',roll(s,'expired')],...methods.map(m=>[m,money(sum(r.filter(x=>x.method===m)))])].map(([key,val])=>'<div><span>'+key+'</span><b>'+val+'</b></div>').join('')+'</button>'
+ }).join('')+'</div><p>'+f.branch+' minus '+f.other+' · '+money(sum(byBranch[f.branch])-sum(byBranch[f.other]))+'</p></section>':''
+ const select=(id,name,opts)=>'<label>'+name+'<select id="'+id+'">'+options(opts)+'</select></label>'
+ const stockHeat=names.map(b=>'<button class=heatLine data-branch="'+b+'"><b>'+b+'</b>'+['available','soon','expired'].map((key,i)=>{
+ const n=roll(model.stocks(b),key)
  return '<span style="background:rgba('+['42,103,205','255,186,38','222,25,63'][i]+','+(n?0.09+0.36*Math.min(1,n/[650,100,5][i]):0.03)+')">'+n+'</span>'
- }).join('')+'</button>'
- }).join('')+'</article>'
+ }).join('')+'</button>').join('')
+ const productBars=units.map((n,i)=>[i,n]).filter(x=>x[1]).sort((a,b)=>b[1]-a[1]).map(([i,n])=>'<button class="sku '+(f.product===String(i)?'picked':'')+'" data-product="'+i+'"><div class=row>'+safe(skuName(i))+'<b class=push>'+n+'</b></div><div class=meter><i style="width:'+100*n/Math.max(...units,1)+'%"></i></div></button>').join('')
+ board.innerHTML=`<div class="row tools"><h1>Sales overview</h1><button class=push id=toggleSpace>${sample?'Switch to live':'Open demo'}</button><button class=dark id=toTill>Open ${f.branch||shop} till →</button></div>
+ <div class="row tools"><b class=label>${workspace()} · ${sample?'Simulated figures':'Recorded sales'}</b><button id=reset>Reset filters</button><button id=refresh>Refresh</button><button id=export>Export CSV</button><button id=docs>Receipts & journal</button></div>
+ <div class=filters>${select('scope','Branch',[['','All 18 branches'],...keys.map(b=>[b,b])])}${select('compare','Compare with',[['','Select second branch'],...keys.filter(b=>b!==f.branch).map(b=>[b,b])])}<label>From · EAT<input id=from type=date value="${f.from}" max="${kDay()}"></label><label>Through · EAT<input id=to type=date value="${f.to}" max="${kDay()}"></label><button id=apply class=dark>Apply dates</button><button id=today>Today</button><button id=week>Last 7 days</button></div>
+ <div class=chips>${chips||'<small>Select a chart, card or branch to filter. Select again to clear.</small>'}</div>
+ ${sample?'<small>Sample dates · '+kDay(6)+' to '+kDay()+'</small>':''}
+ <div class=metrics>${metric('top','Sales · UGX',amount.toLocaleString('en-US'),'Focus leading branch',!!f.branch&&!f.other)}${metric('multi','Receipts',rows.length.toLocaleString('en-US'),'Multi-unit baskets',f.multi)}${metric('minimum','Average basket',money(avg),'At or above average',!!f.minimum)}${metric('pending','Open pickups',names.reduce((n,b)=>n+pending(b),0),'Branches with pickups',f.pending)}</div>
+ ${compare}
+ <div class=chartPair>${area('Sales by day','UGX · Select a date · '+(f.day||f.from+' to '+f.to),'<div class=timeline><div class=columns style="grid-template-columns:repeat('+Math.max(1,timeline.length)+',minmax(42px,1fr))">'+(trend||'No sales')+'</div></div><div class=readout>'+money(amount)+'</div>')}${area('Payment mix','Select a segment or payment method',donut(rows,amount))}</div>
+ <section class=stockPanel><div class="row tools"><h2>Inventory</h2><button class=push id=moves>Movements</button><button id=manageStock class=dark>Manage stock</button></div><div class=metrics>${Object.entries(stockNames).map(([k,label])=>'<button data-stock="'+k+'" class="stockCard '+k+(k===f.stock?' picked':'')+'">'+label+'<strong>'+roll(stockRows,k).toLocaleString('en-US')+'</strong></button>').join('')}</div><small>Current batches and open pickups at matching branches. Product and stock filters select whole receipts containing matching items.</small></section>
+ <div class=panels><div>${area('Products in matching baskets','Units sold · Select a product','<div class=productList>'+ (productBars||'No matching sales')+'</div>')}${area('Stock by branch','Current packs · Select a row','<div class=heatLine><b>Branch</b><b>Available</b><b>Due soon</b><b>Expired</b></div>'+stockHeat)}</div>
+ ${area('Branch ranking','All branches · Other filters applied',rank.map(([b,n],i)=>'<button data-branch="'+b+'" class="ranking '+([f.branch,f.other].includes(b)?'chosen':'')+'"><div class=row>'+(i+1)+'. '+b+'<b class=push>'+money(n)+'</b></div><div class=meter><i style="width:'+100*n/Math.max(1,rank[0][1])+'%"></i></div></button>').join(''))}</div>`
+ const choose=b=>{f.branch=f.branch===b&&!f.other?'':b;f.other='';paint()}
+ $('scope').value=f.branch;$('compare').value=f.other
+ $('scope').onchange=e=>{f.other='';set('branch',e.target.value)}
+ $('compare').onchange=e=>{const b=e.target.value;if(!f.branch&&b)f.branch=shop!==b?shop:keys.find(x=>x!==b);set('other',b)}
+ const range=(a,b)=>{if(!a||!b||a>b||b>kDay())return alert('Choose a valid start and end date through today.');Object.assign(f,{from:a,to:b,day:''});dashboard()}
+ $('apply').onclick=()=>range($('from').value,$('to').value)
+ $('today').onclick=()=>range(kDay(),kDay());$('week').onclick=()=>range(kDay(6),kDay())
+ $('reset').onclick=()=>{state=resetFilters();dashboard()}
+ $('refresh').onclick=()=>dashboard(true)
+ $('toggleSpace').onclick=()=>flipDemo()
+ $('toTill').onclick=()=>openTill(f.branch||shop)
+ $('manageStock').onclick=()=>inventory(f.branch,f.stock&&f.stock!=='available'?f.stock:'all')
+ $('moves').onclick=()=>inventory(f.branch,'moves')
+ bind('[data-clear]',e=>{const k=e.dataset.clear;if(k==='branch')f.other='';set(k,resetFilters()[k])})
+ bind('[data-branch]',e=>choose(e.dataset.branch))
+ for(const k of ['method','day','stock','product'])bind('[data-'+k+']',e=>set(k,f[k]===e.dataset[k]?'':e.dataset[k]))
+ bind('[data-k]',e=>{const k=e.dataset.k;if(k==='top')return choose(f.branch&&!f.other?f.branch:rank.find(([b])=>names.includes(b))[0]);if(k==='minimum')return set(k,f.minimum?0:avg||1);set(k,!f[k])})
+ const ring=board.querySelector('.ring')
+ ring.onclick=e=>{
+ if(!amount)return
+ const box=ring.getBoundingClientRect(),x=e.clientX-box.left-box.width/2,y=e.clientY-box.top-box.height/2
+ let v=((Math.atan2(x,-y)+Math.PI*2)%(Math.PI*2))/(Math.PI*2)*amount
+ for(const m of methods){v-=sum(rows.filter(r=>r.method===m));if(v<0){set('method',f.method===m?'':m);break}}
+ }
+ $('export').onclick=()=>csvFile('branches',[['Branch','From','Through','Receipts','UGX','Open pickups','Current packs'],...names.map(b=>[b,f.day||f.from,f.day||f.to,byBranch[b].length,sum(byBranch[b]),pending(b),roll(model.stocks(b),'available')])])
+ $('docs').onclick=()=>documents(rows)
+}
+function documents(rows){
+ const entries=journal(rows),dr=entries.reduce((a,x)=>a+x[4],0),cr=entries.reduce((a,x)=>a+x[5],0)
+ show(workspace()+' · Sales journal','<p>'+rows.length+' filtered receipts · Gross sales</p><b>Dr '+money(dr)+' · Cr '+money(cr)+'</b>'+methods.map(m=>'<p>'+m+' · '+money(sum(rows.filter(r=>r.method===m)))+'</p>').join('')+'<small>Sales only. No tax split, costs or settlement postings.</small><button class="full dark" id=journal>Export journal CSV</button><button class=full onclick="print()">Print summary</button><input id=lookup placeholder="Receipt ID or branch" type=search><div id=results></div>')
+ $('journal').onclick=()=>csvFile('journal',[['Date EAT','Branch','Receipt','Account','Debit UGX','Credit UGX'],...entries])
+ const sorted=rows.slice().sort((a,b)=>b.paidAt.toDate()-a.paidAt.toDate())
+ function find(){
+ const list=sorted.filter(r=>(r.shop+' '+r.id).toLowerCase().includes($('lookup').value.toLowerCase()))
+ $('results').innerHTML='<small>Showing '+Math.min(50,list.length)+' of '+list.length+'</small>'+list.slice(0,50).map(r=>'<button class=full>'+safe(r.shop+' · '+r.id)+' · '+money(r.total)+'</button>').join('')
+ $('results').querySelectorAll('button').forEach((el,i)=>el.onclick=()=>receipt(list[i]))
+ }
+ $('lookup').oninput=find;find()
 }
 

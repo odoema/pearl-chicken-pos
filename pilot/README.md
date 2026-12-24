@@ -71,3 +71,15 @@ The administrator dashboard starts in demo mode. The rolling seven-day receipts 
 - `inventory/{branch}` holds batch metadata, counts, reorder thresholds and the latest 60 management movements. `inventoryEvents/{id}` records administrator movements. Staff read their assigned branch and can reduce quantities only with a linked sale. Administrator operations are trusted. Before high-volume rollout, load-test branch document contention and size and move validation of prices, dates and batch allocations to trusted server code.
 - Alerts are in-app. Staff must reconnect before recording sales. Check daily close before retrying a payment if the network fails. No background emails or push notifications are sent.
 
+
+## Interactive analysis and documents
+
+The dashboard opens on the last seven days. Dates are inclusive in Africa/Kampala time. Select From and Through then Apply dates. Today and Last 7 days are shortcuts. Demo data covers the rolling seven-day window. Live data is read for the selected dates, so large ranges consume more Firestore reads. Charts filter the loaded data locally. Refresh retrieves current records.
+
+Choose Branch and Compare with for side-by-side totals. Selecting the second branch first uses the current till as the first branch, or the first other branch if necessary. Select either comparison card to focus. Select a day, a payment segment or legend, a product, a stock alert or a branch row. Clear individual chips or Reset filters. Sales focuses the leading branch, Receipts selects multi-unit baskets, Average basket freezes a minimum at the displayed average, and Open pickups limits results to branches with active tickets. The ranking retains national context.
+
+Product and stock selections match whole receipts containing an eligible item. Product bars show all units in those baskets. Stock is current, never reconstructed for old dates. Queue figures refer to current open orders. When date or payment filters narrow the receipt set, current indicators are limited to branches with matching sales.
+
+**Receipts & journal** lists up to 50 most recent matches. Search by ID or branch for older receipts. Export includes all matching receipts. Each sale generates a debit to till cash or the selected payment clearing account and a credit to gross sales before tax allocation. The journal is computed on demand, not posted to a general ledger. Balancing does not verify collection, costs, tax, profitability or statutory compliance. There is no automatic tax invoice or fiscal integration. Print or Save PDF through the browser. Use Pickup queue for pickup tickets and Inventory → Recent movements for stock documents.
+
+Run `node analytics-test.mjs` in this directory to check date boundaries, branch comparison, product and inventory filters, empty periods and balanced gross sales entries.
