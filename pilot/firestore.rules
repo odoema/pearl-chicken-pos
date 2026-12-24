@@ -13,6 +13,13 @@ service cloud.firestore {
    allow list, delete: if admin();
    allow create, update: if admin() && request.resource.data.keys().hasOnly(['branch']) && request.resource.data.branch is string;
   }
+  match /finance/{entry} {
+   allow read: if admin();
+   allow create: if admin() && request.resource.data.uid == request.auth.uid && request.resource.data.created == request.time;
+  }
+  match /financeControl/{key} {
+   allow read, create, update: if admin();
+  }
   match /managementDemo/{branch} { allow read: if admin(); }
   match /control/{id} { allow get: if admin(); }
   match /merchants/{b} {
@@ -71,7 +78,10 @@ service cloud.firestore {
   }
   match /branches/{b}/sales/{id} {
    allow read: if assigned(b);
-   allow create: if assigned(b) && request.resource.data.keys().hasOnly(['uid','total','paidAt','method','items','change','date','shop','id','ids','cuts','batches'])
+   allow create: if assigned(b) && request.resource.data.keys().hasOnly(['uid','total','paidAt','method','items','change','date','shop','id','ids','cuts','batches','cost','tax','treatment'])
+    && request.resource.data.cost is int && request.resource.data.cost > 0
+    && request.resource.data.tax is int && request.resource.data.tax >= 0 && request.resource.data.tax <= request.resource.data.total
+    && request.resource.data.treatment is string
     && linkedStock(b,id)
     && request.resource.data.uid == request.auth.uid && request.resource.data.shop == b && request.resource.data.id == id
     && request.resource.data.total is int && request.resource.data.total > 0 && request.resource.data.change is int

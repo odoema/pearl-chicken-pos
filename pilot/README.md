@@ -24,7 +24,7 @@ node seed.cjs --publish
 npx firebase deploy --only hosting --project $env:FIREBASE_PROJECT
 ```
 
-Stop if any command fails. The 41 rules simulations require the Firebase Rules API. The seed and test utilities use the pinned firebase-tools package and its signed-in account. The seed writes all 18 managementDemo documents in a single create-only commit and then compares them with the source. An existing snapshot prevents overwrite. The administrator starts in demo mode so seed before presenting.
+Stop if any command fails. The 56 rules simulations require the Firebase Rules API. The seed and test utilities use the pinned firebase-tools package and its signed-in account. The seed writes all 18 managementDemo documents in a single create-only commit and then compares them with the source. An existing snapshot prevents overwrite. The administrator starts in demo mode so seed before presenting.
 
 ## Code map
 
@@ -67,7 +67,7 @@ The administrator dashboard starts in demo mode. The rolling seven-day receipts 
 
 ### Technical notes
 
-- Run `node inventory-test.mjs` from the pilot folder. The module tests earliest-expiry allocation, insufficient and expired stock, transfer conservation and demo coverage. Run `node rules-test.cjs` against a configured project for 41 authorization cases.
+- Run `node inventory-test.mjs` from the pilot folder. The module tests earliest-expiry allocation, insufficient and expired stock, transfer conservation and demo coverage. Run `node rules-test.cjs` against a configured project for 56 authorization cases.
 - `inventory/{branch}` holds batch metadata, counts, reorder thresholds and the latest 60 management movements. `inventoryEvents/{id}` records administrator movements. Staff read their assigned branch and can reduce quantities only with a linked sale. Administrator operations are trusted. Before high-volume rollout, load-test branch document contention and size and move validation of prices, dates and batch allocations to trusted server code.
 - Alerts are in-app. Staff must reconnect before recording sales. Check daily close before retrying a payment if the network fails. No background emails or push notifications are sent.
 
@@ -80,6 +80,6 @@ Choose Branch and Compare with for side-by-side totals. Selecting the second bra
 
 Product and stock selections match whole receipts containing an eligible item. Product bars show all units in those baskets. Stock is current, never reconstructed for old dates. Queue figures refer to current open orders. When date or payment filters narrow the receipt set, current indicators are limited to branches with matching sales.
 
-**Receipts & journal** lists up to 50 most recent matches. Search by ID or branch for older receipts. Export includes all matching receipts. Each sale generates a debit to till cash or the selected payment clearing account and a credit to gross sales before tax allocation. The journal is computed on demand, not posted to a general ledger. Balancing does not verify collection, costs, tax, profitability or statutory compliance. There is no automatic tax invoice or fiscal integration. Print or Save PDF through the browser. Use Pickup queue for pickup tickets and Inventory → Recent movements for stock documents.
+**Receipts & journal** lists up to 50 most recent matches. Search by ID or branch for older receipts. Export includes all matching receipts. Each sale contributes to the general ledger, including tax and batch cost entries. See [Accounting](ACCOUNTING.md) for details. Balancing does not verify collection, costs, tax, profitability or statutory compliance. There is no automatic tax invoice or fiscal integration. Print or Save PDF through the browser. Use Pickup queue for pickup tickets and Inventory → Recent movements for stock documents.
 
 Run `node analytics-test.mjs` in this directory to check date boundaries, branch comparison, product and inventory filters, empty periods and balanced gross sales entries.

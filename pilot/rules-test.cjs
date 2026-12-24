@@ -14,7 +14,7 @@ for(const b of ['Mukono','Bukoto']){
  test('staff@example.org','branches/'+b+'/orders/1',b==='Mukono')
  test('staff@example.org','branches/'+b+'/sales/1',b==='Mukono',true,'create')
  testCases.at(-1).request.time='2026-12-24T00:00:00Z'
- testCases.at(-1).request.resource={data:{uid:'u',shop:b,id:'1',total:100,items:['x'],ids:['a'],change:0,method:'Cash',paidAt:'2026-12-24T00:00:00Z'}}
+ testCases.at(-1).request.resource={data:{uid:'u',shop:b,id:'1',total:100,items:['x'],cost:70,tax:0,treatment:'Exempt',ids:['a'],change:0,method:'Cash',paidAt:'2026-12-24T00:00:00Z'}}
  testCases.at(-1).functionMocks.push({function:'getAfter',args:[{anyValue:{}}],result:{value:{data:{lastSale:'1',updated:'2026-12-24T00:00:00Z',ids:['a']}}}})
 }
 test('staff@example.org','staff/staff@example.org',false,true,'update')
@@ -40,6 +40,15 @@ for(const n of [3,7,-1]){
  c.request.time=time
  c.request.resource={data:{qty:{a:n},ids:['a'],lastSale:'1',updated:time}}
  c.functionMocks.push({function:'getAfter',args:[{anyValue:{}}],result:{value:{data:{paidAt:time,uid:'u',ids:['a']}}}})
+}
+for(const email of [null,'staff@example.org','owner@example.invalid']){
+ test(email,'finance/expense',email==='owner@example.invalid')
+ test(email,'finance/expense',false,true,'update')
+ test(email,'finance/expense',false,true,'delete')
+ test(email,'financeControl/receipt',email==='owner@example.invalid')
+ test(email,'finance/sim',email==='owner@example.invalid',true,'create')
+ testCases.at(-1).request.time='2026-12-24T00:00:00Z'
+ testCases.at(-1).request.resource={data:{uid:'u',created:'2026-12-24T00:00:00Z'}}
 }
 const r=(await client('firebaserules','v1').post(path+':test',{source,testSuite:{testCases}})).body
 console.log(r.testResults?.map((x,i)=>x.state==='SUCCESS'?null:i).filter(x=>x!==null));console.log(r.issues,r.testResults?.map(x=>x.state),JSON.stringify(r.testResults?.find(x=>x.state!=='SUCCESS'))?.slice(0,450))

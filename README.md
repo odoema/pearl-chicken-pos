@@ -23,17 +23,21 @@ An installable ordering and branch sales pilot for Uganda. The catalogue contain
 
 Live sales are append-only through the client. Opening the dashboard in live mode reads up to seven days of sales and the current open queue. Refresh for changes. Live receipts and operational writes require connectivity. The staff queue shows the latest 50 tickets. A pickup status change does not create a sale. SMS requests must be entered by staff.
 
+## Accounting
+
+[Accounting walkthrough, posting rules and reconciliation checks](pilot/ACCOUNTING.md) · Administrator only. Demo figures are illustrative. EFRIS is export-only.
+
 ## Inventory and analytics
 Use the branch stock heatmap, sales columns, payment doughnut and product bars to explore performance. Open **Manage stock** for batch quantities, expiry dates, low-stock thresholds, receipts and completed transfers. Administrators can rehearse all operations in demo mode. Live stock begins empty. See the [inventory walkthrough](pilot/README.md#inventory-walkthrough) for setup and tests.
 
-Use **Receipts & journal** to find receipts or export a balanced gross sales journal. See the [analysis guide](pilot/README.md#interactive-analysis-and-documents) for filter definitions and accounting limitations.
+Use **Receipts & journal** to find receipts or export a balanced sales and cost journal. See the [analysis guide](pilot/README.md#interactive-analysis-and-documents) for filter definitions and accounting limitations.
 
 ## Reporting definitions
 
 - Sales are recorded gross UGX. Average basket is gross divided by receipt count. Payment shares reflect amounts, rounded to whole percentages.
 - Date ranges include both endpoints in East Africa Time. Use the filter chips to remove individual selections. Queue counts include open tickets regardless of date.
 - Top products count units by product and package weight. The CSV summary follows the current branch and period. Daily close exports individual receipts with UTC timestamps.
-- Cash variance is counted cash excluding float less recorded cash sales. The pilot does not model returns, expenses, deposits, taxes or settlement fees.
+- Cash variance is counted cash excluding float less recorded cash sales. Open Accounting for supplier bills, expenses, settlements, VAT and financial reports.
 
 ## Deployment and source
 

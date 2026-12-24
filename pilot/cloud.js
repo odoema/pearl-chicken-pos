@@ -98,11 +98,11 @@ const sumRows=rows=>rows.reduce((a,x)=>a+x.total,0)
 const kDay=(i=0)=>new Date(Date.now()-86400000*i).toLocaleDateString('sv-SE',{timeZone:'Africa/Kampala'})
 const emptyBoard=()=>{board.replaceChildren();board.hidden=true;document.querySelector('main').hidden=false;branch.disabled=pos&&!admin}
 window.inDemo=()=>!!sample
-window.clearBoard=()=>{disposeAnalytics();sample=null;stockDemo=null;liveData=null;emptyBoard()}
+window.clearBoard=()=>{forgetBooks();disposeAnalytics();sample=null;stockDemo=null;liveData=null;emptyBoard()}
 window.flipDemo=run(async()=>{
  if(!admin||!pos)return
  if(total&&!confirm('Clear the current basket and change workspaces?'))return
- if(sample){sample=null;stockDemo=null;liveData=null}
+ if(sample){forgetBooks();sample=null;stockDemo=null;liveData=null}
  else{
  board.inert=true
  let snapshots
@@ -114,7 +114,9 @@ window.flipDemo=run(async()=>{
  for(const v of Object.values(sample))for(const r of v.sales){
  const t=new Date(Date.parse(kDay(r.day)+'T00:00:00+03:00')+r.minute*60000)
  r.date='DEMO · '+t.toLocaleString('en-GB',{timeZone:'Africa/Kampala'});r.paidAt={toDate:()=>t}
- }}
+ }
+ forgetBooks();simEvents=demoBooks(sample,stockDemo,products,kDay)
+ }
  disposeAnalytics();cart=carts[1]={};render();await dashboard();scrollTo(0,0)
 })
 window.openTill=b=>{
@@ -143,7 +145,7 @@ window.stockCheck=async()=>{
  try{
   const s=await readStock(b)
   if(!pos||shop!==b||basket!==JSON.stringify(cart))return false
-  take(structuredClone(s),cart);return true
+  const planned=take(structuredClone(s),cart);saleCost(s,planned.cuts,products);return true
  }catch(e){alert(e.inventory?e.message:'Cannot verify stock. Reconnect before taking payment.');return false}
 }
 window.saveSale=async r=>{
@@ -151,6 +153,9 @@ window.saveSale=async r=>{
  let notices=[]
  const apply=s=>{
   const {ids,cuts}=take(s,basket)
+  const value=saleCost(s,cuts,products)
+  if(value.gross!==r.total)warn('Price or product mismatch.')
+  Object.assign(r,{tax:value.tax,cost:value.cost,treatment:value.treatment})
   notices=Object.keys(basket).filter(i=>statusOf(s,+i).low).map(i=>skuName(+i)+' · '+statusOf(s,+i).available+' left')
   Object.assign(r,{ids,cuts,batches:ids.map(k=>s.lots[k].code+' × '+cuts[k])})
   return {...s,ids,lastSale:r.id}
@@ -182,12 +187,23 @@ const shift=async(b,other,action)=>{
  }
  if(sample){
   const s=structuredClone(stockDemo[b]),t=other?structuredClone(stockDemo[other]):null
-  apply(s,t);stockDemo[b]=s;if(other)stockDemo[other]=t
+  const entry=movement(apply(s,t))
+  if(entry){
+   if(entry.ref&&simEvents.some(x=>x.type==='Received'&&x.b===b&&x.ref===entry.ref&&x.party===entry.party))throw Error('Duplicate supplier bill for this branch.')
+   post(entry);simEvents.push(entry)
+  }
+  stockDemo[b]=s;if(other)stockDemo[other]=t
  }else{
   await runTransaction(db,async tx=>{
    const s=(await tx.get(stockRef(b))).data()||blank()
    const t=other?(await tx.get(stockRef(other))).data()||blank():null
    const event=apply(s,t)
+   if(event.type==='Received'){
+    const guard=ref('financeControl','bill-'+encodeURIComponent([b,event.supplier,event.bill].join('|').toLowerCase()))
+    if((await tx.get(guard)).exists())throw Error('Duplicate supplier bill for this branch.')
+    tx.set(guard,{id})
+   }
+   if(movement(event))post(movement(event))
    tx.set(stockRef(b),s)
    if(other)tx.set(stockRef(other),t)
    tx.set(ref('inventoryEvents',id),{...event,uid:auth.currentUser.uid,created:serverTimestamp()})
@@ -206,27 +222,29 @@ window.stockEdit=run(async(b,i)=>{
  $('backStock').onclick=()=>inventory(b)
  const draw=()=>{
   const a=$('action').value
-  $('fields').innerHTML=(a==='receive'?'<label>Batch code<input id=batchCode maxlength=40 placeholder="Supplier lot number"></label><label>Expiry date<input id=expires type=date min="'+kDay()+'"></label>':a==='limit'?'':'<label>Batch<select id=batchKey>'+options(a==='transfer'?valid:choices)+'</select></label>')+(a==='transfer'?'<label>Receiving branch<select id=dest><option value="">Choose branch</option>'+options(Object.keys(shops).filter(x=>x!==b).map(x=>[x,x]))+'</select></label><small>Confirm after physical receipt. Both balances update together.</small>':'')+'<label>'+(a==='limit'?'Alert at or below (packs)':'Quantity in packs')+'<input id=units type=number min=1 max=99999 value="'+(a==='limit'?d.limit:'')+'"></label>'
+  $('fields').innerHTML=(a==='receive'?'<label>Batch code<input id=batchCode maxlength=40 placeholder="Supplier lot number"></label><label>Unit stock cost per pack · UGX, excluding recoverable tax<input id=costBook type=number min=1></label><label>Supplier<input id=supplier maxlength=65></label><label>Bill / line reference<input id=bill maxlength=60></label><label>Purchase settlement<select id=payBook><option value=2000>On credit</option><option value=1010>Bank</option><option value=1000>Cash</option></select></label><label>Bill due date<input id=dueBook type=date></label><label>Recoverable input VAT · whole batch UGX<input id=inputBook type=number value=0 min=0></label><label>Confirmed sales VAT treatment<select id=taxClass><option value="">Choose classification</option><option value=Exempt>Exempt</option><option value=Zero>Zero rated</option><option value=Standard>Standard · 18% inclusive</option><option value=Outside>Outside VAT</option></select></label><label>Expiry date<input id=expires type=date min="'+kDay()+'"></label>':a==='limit'?'':'<label>Batch<select id=batchKey>'+options(a==='transfer'?valid:choices)+'</select></label>')+(a==='transfer'?'<label>Receiving branch<select id=dest><option value="">Choose branch</option>'+options(Object.keys(shops).filter(x=>x!==b).map(x=>[x,x]))+'</select></label><small>Confirm after physical receipt. Both balances update together.</small>':'')+'<label>'+(a==='limit'?'Alert at or below (packs)':'Quantity in packs')+'<input id=units type=number min=1 max=99999 value="'+(a==='limit'?d.limit:'')+'"></label>'
  }
  $('action').onchange=draw;draw()
  $('applyStock').onclick=async()=>{
   const type=$('action').value,n=Number($('units').value),k=$('batchKey')?.value,to=$('dest')?.value||'',code=$('batchCode')?.value.trim()||s.lots[k]?.code||'',expiry=$('expires')?.value,key=crypto.randomUUID()
   if(!Number.isInteger(n)||n<1||n>99999)return alert('Enter 1–99,999 whole packs.')
   if(type==='receive'&&(!/^[A-Za-z0-9._/-]{1,40}$/.test(code)||!expiry||expiry<kDay()))return alert('Enter a valid batch code and a non-expired date.')
+  const buy=type==='receive'?{cost:Number($('costBook').value),input:Number($('inputBook').value),supplier:$('supplier').value.trim(),bill:$('bill').value.trim(),pay:Number($('payBook').value),due:$('dueBook').value,tax:$('taxClass').value}:null
+  if(buy&&(!Number.isSafeInteger(buy.cost)||buy.cost<1||!Number.isSafeInteger(buy.input)||buy.input<0||!buy.supplier||!buy.bill||!buy.tax||(buy.pay===2000&&!buy.due)))return alert('Supply cost, supplier, bill reference, VAT classification and credit due date.')
   if(type==='transfer'&&(!to||to===b||!Object.hasOwn(shops,to)))return alert('Select a different receiving branch.')
-  if(!confirm((sample?'DEMO · ':'LIVE · ')+$('action').selectedOptions[0].text+' · '+skuName(i)+' · '+n+' packs · '+b+(to?' → '+to:'')+' '+code+' '+(expiry||'')))return
+  if(!confirm((sample?'DEMO · ':'LIVE · ')+$('action').selectedOptions[0].text+' · '+skuName(i)+' · '+n+' packs · '+b+(to?' → '+to:'')+' '+code+' '+(expiry||'')+(buy?' · '+buy.supplier+' · '+buy.bill+' · '+money(buy.cost*n+buy.input):'')))return
   const button=$('applyStock');button.disabled=true;modal.oncancel=e=>e.preventDefault()
   try{
    await shift(b,to,(src,dst)=>{
-    if(type==='receive')receive(src,key,{code,sku:i,expiry},n)
+    if(type==='receive')receive(src,key,{code,sku:i,expiry,cost:buy.cost,tax:buy.tax},n)
     if(type==='limit')src.limits[i]=n
     if(type==='transfer')transfer(src,dst,k,n,kDay())
     if(type==='remove'){if(!(src.qty[k]>=n))throw Error('Insufficient packs.');src.qty[k]-=n}
-    return {type:{receive:'Received',limit:'Threshold',transfer:'Transfer',remove:'Write-off'}[type],n,code,sku:i,expiry:expiry||src.lots[k]?.expiry||''}
+    return {...(buy||{}),cost:buy?.cost??src.lots[k]?.cost??0,type:{receive:'Received',limit:'Threshold',transfer:'Transfer',remove:'Write-off'}[type],n,code,sku:i,expiry:expiry||src.lots[k]?.expiry||''}
    })
   }catch(e){return alert('Change not confirmed. Check inventory before retrying. '+e.message)}
   finally{button.disabled=false;modal.oncancel=null}
-  if(!board.hidden)await dashboard()
+  if(!board.hidden){if($('bookTable'))await loadBooks();else await dashboard()}
   await inventory(b)
  }
 })
@@ -270,11 +288,11 @@ const resetFilters=()=>({from:kDay(6),to:kDay(),base:kDay(6),today:kDay(),branch
 function disposeAnalytics(){requestId++;source=null;stocks=null;state=null}
 const area=(title,sub,body)=>'<article><h2>'+title+'</h2><small>'+sub+'</small>'+body+'</article>'
 const workspace=()=>sample?'DEMO':'LIVE'
-function csvFile(name,rows){
+function csvFile(name,rows,range=state){
  const csv=rows.map(row=>row.map(v=>'"'+String(v).replace(/^[\s=+@-]/,"'$&").replaceAll('"','""')+'"').join(',')).join('\r\n')
  const a=document.createElement('a')
  a.href=URL.createObjectURL(new Blob(['\uFEFF'+csv],{type:'text/csv;charset=utf-8'}))
- a.download=workspace()+'-'+name+'-'+(state.day||state.from)+'-'+(state.day||state.to)+'.csv'
+ a.download=workspace()+'-'+name+'-'+(range.day||range.from)+'-'+(range.day||range.to)+'.csv'
  a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
 }
 window.dashboard=run(async(refresh=false)=>{
@@ -333,7 +351,7 @@ function paint(){
  }).join('')+'</button>').join('')
  const productBars=units.map((n,i)=>[i,n]).filter(x=>x[1]).sort((a,b)=>b[1]-a[1]).map(([i,n])=>'<button class="sku '+(f.product===String(i)?'picked':'')+'" data-product="'+i+'"><div class=row>'+safe(skuName(i))+'<b class=push>'+n+'</b></div><div class=meter><i style="width:'+100*n/Math.max(...units,1)+'%"></i></div></button>').join('')
  board.innerHTML=`<div class="row tools"><h1>Sales overview</h1><button class=push id=toggleSpace>${sample?'Switch to live':'Open demo'}</button><button class=dark id=toTill>Open ${f.branch||shop} till →</button></div>
- <div class="row tools"><b class=label>${workspace()} · ${sample?'Simulated figures':'Recorded sales'}</b><button id=reset>Reset filters</button><button id=refresh>Refresh</button><button id=export>Export CSV</button><button id=docs>Receipts & journal</button></div>
+ <div class="row tools"><b class=label>${workspace()} · ${sample?'Simulated figures':'Recorded sales'}</b><button id=reset>Reset filters</button><button id=refresh>Refresh</button><button id=export>Export CSV</button><button id=docs>Receipts & journal</button><button class=dark id=books>Accounting</button></div>
  <div class=filters>${select('scope','Branch',[['','All 18 branches'],...keys.map(b=>[b,b])])}${select('compare','Compare with',[['','Select second branch'],...keys.filter(b=>b!==f.branch).map(b=>[b,b])])}<label>From · EAT<input id=from type=date value="${f.from}" max="${kDay()}"></label><label>Through · EAT<input id=to type=date value="${f.to}" max="${kDay()}"></label><button id=apply class=dark>Apply dates</button><button id=today>Today</button><button id=week>Last 7 days</button></div>
  <div class=chips>${chips||'<small>Select a chart, card or branch to filter. Select again to clear.</small>'}</div>
  ${sample?'<small>Sample dates · '+kDay(6)+' to '+kDay()+'</small>':''}
@@ -368,11 +386,11 @@ function paint(){
  for(const m of methods){v-=sum(rows.filter(r=>r.method===m));if(v<0){set('method',f.method===m?'':m);break}}
  }
  $('export').onclick=()=>csvFile('branches',[['Branch','From','Through','Receipts','UGX','Open pickups','Current packs'],...names.map(b=>[b,f.day||f.from,f.day||f.to,byBranch[b].length,sum(byBranch[b]),pending(b),roll(model.stocks(b),'available')])])
- $('docs').onclick=()=>documents(rows)
+ $('docs').onclick=()=>documents(rows);$('books').onclick=run(openBooks)
 }
 function documents(rows){
- const entries=journal(rows),dr=entries.reduce((a,x)=>a+x[4],0),cr=entries.reduce((a,x)=>a+x[5],0)
- show(workspace()+' · Sales journal','<p>'+rows.length+' filtered receipts · Gross sales</p><b>Dr '+money(dr)+' · Cr '+money(cr)+'</b>'+methods.map(m=>'<p>'+m+' · '+money(sum(rows.filter(r=>r.method===m)))+'</p>').join('')+'<small>Sales only. No tax split, costs or settlement postings.</small><button class="full dark" id=journal>Export journal CSV</button><button class=full onclick="print()">Print summary</button><input id=lookup placeholder="Receipt ID or branch" type=search><div id=results></div>')
+ const entries=rows.flatMap(r=>post(saleEvent(r)).map(l=>[l.date,l.b,l.id,coa[l.a],Math.max(l.v,0),Math.max(-l.v,0)])),dr=entries.reduce((a,x)=>a+x[4],0),cr=entries.reduce((a,x)=>a+x[5],0)
+ show(workspace()+' · Sales journal','<p>'+rows.length+' filtered receipts · Gross sales</p><b>Dr '+money(dr)+' · Cr '+money(cr)+'</b>'+methods.map(m=>'<p>'+m+' · '+money(sum(rows.filter(r=>r.method===m)))+'</p>').join('')+'<small>Sales, output VAT and cost of sales. Open Accounting for the complete ledger.</small><button class="full dark" id=journal>Export journal CSV</button><button class=full onclick="print()">Print summary</button><input id=lookup placeholder="Receipt ID or branch" type=search><div id=results></div>')
  $('journal').onclick=()=>csvFile('journal',[['Date EAT','Branch','Receipt','Account','Debit UGX','Credit UGX'],...entries])
  const sorted=rows.slice().sort((a,b)=>b.paidAt.toDate()-a.paidAt.toDate())
  function find(){
@@ -383,3 +401,283 @@ function documents(rows){
  $('lookup').oninput=find;find()
 }
 
+import {coa,plus,vat,wallets,saleCost,post,statements,demoBooks,movement,saleEvent,stockValue} from './accounts.mjs'
+let simEvents=[],books=[],bookInv={},bookUI={},bookChecks=[],bookVersion=0
+const fmt=n=>n<0?'('+(-n).toLocaleString('en-US')+')':n.toLocaleString('en-US')
+const accounts=Object.keys(coa).map(Number)
+const currencyCodes=[1000,1010,1020,1030,1040]
+const expenses=accounts.filter(n=>n>=6000&&n!==6060)
+const bookTabs=['Overview','Income statement','Balance sheet','Changes in equity','Cash flow','Trial balance','General ledger','Chart of accounts','Inventory value','Suppliers','Expenses','Reconciliation','VAT & EFRIS','Documents']
+function forgetBooks(){demoRecs=[];bookVersion++;books=[];bookInv={};bookChecks=[];simEvents=[];bookUI={}}
+function getBooksSelection(){return bookUI.branch?[bookUI.branch]:keys}
+function table(headers,rows){
+ return '<div class=tableWrap><table><thead><tr>'+headers.map(x=>'<th>'+safe(x)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(x=>'<td>'+safe(typeof x==='number'?fmt(x):String(x??''))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'
+}
+function tabs(){
+ return bookTabs.map(t=>'<button class="'+(bookUI.tab===t?'active':'')+'" data-report="'+t+'">'+t+'</button>').join('')
+}
+const isFiscal=e=>['Sale','Credit note'].includes(e.type)
+const limitsOf=e=>e.type==='Sale'?e.amount:e.amount+(e.vat||0)
+const linked=e=>books.filter(x=>x.link===e.id||(!x.link&&x.b===e.b&&x.ref&&(e.type==='Sale'?x.ref===e.id&&x.type==='Credit note':e.type==='Received'&&x.ref===e.ref&&x.type==='Supplier payment')))
+const outstanding=e=>limitsOf(e)-plus(linked(e),x=>x.amount)
+async function loadBooks(){
+ if(!admin||!pos)return
+ const token=++bookVersion,wasDemo=sample
+ modal.close();board.innerHTML='<p>Reconciling ledgers…</p><button onclick="dashboard()">Sales dashboard</button>'
+ let events=[],checks=[]
+ if(sample){
+  events=simEvents.slice()
+  for(const b of keys)for(const r of sample[b].sales)events.push(saleEvent(r))
+  checks=simChecks()
+ }else{
+  const [entries,moves,...receipts]=await Promise.all([getDocs(collection(db,'finance')),getDocs(collection(db,'inventoryEvents')),...keys.map(b=>getDocs(collection(db,'branches',b,'sales')))])
+  for(const d of entries.docs){const x=d.data();(x.type==='Reconcile'?checks:events).push(x)}
+  for(const d of moves.docs){const x=movement(d.data());if(x)events.push(x)}
+  for(const group of receipts)for(const d of group.docs)events.push(saleEvent(d.data()))
+ }
+ const inv=await stockMap(keys)
+ if(token!==bookVersion||!admin||!pos||sample!==wasDemo||board.hidden)return
+ bookInv=inv;books=events;bookChecks=checks
+ renderBooks()
+}
+function simChecks(){
+ if(!demoRecs.length){
+  const all=[...simEvents,...keys.flatMap(b=>sample[b].sales.map(saleEvent))]
+  for(const [i,b] of keys.entries()){
+   const close=statements(all,[b],kDay(6),kDay(1)).end
+   for(const a of currencyCodes)demoRecs.push({id:'R-'+b+a,b,date:kDay(1),account:a,ref:'DEMO-STMT-'+(101+i)+'-'+a,amount:close[a]+(a===1010&&i%6===0?-3500:a===1020&&i%7===1?12500:0)})
+  }
+ }
+ return demoRecs.slice()
+}
+function openBooks(){
+ bookUI={branch:state.branch,from:state.from,to:state.to,tab:'Overview',a:1000,q:'',page:0}
+ return loadBooks()
+}
+function renderBooks(){
+ if(!admin||!pos)return
+ const u=bookUI,scope=getBooksSelection(),f=statements(books,scope,u.from,u.to)
+ const {end,turn,net,docs,ledger,opening}=f
+ const cashBalance=a=>end[a]
+ const sums=arr=>plus(arr,net)
+ const costs=accounts.filter(a=>a>=6000)
+ const allRows=[],footer=[]
+ const heading=u.tab
+ let headers=['Account','UGX'],extra='',actions='',note='',top='',paginate=false
+ const add=(...r)=>allRows.push(r)
+ const pnl=()=>{add('Gross sales',-net(4000));add('Less credit notes',-net(4100));add('Net revenue',f.revenue);add('Cost of sales',-net(5000));add('Gross profit',f.gross);add('Inventory losses',-net(5100));for(const a of costs)add(coa[a],-net(a));add('Operating result before tax',f.profit)}
+ const selectedEvents=books.filter(e=>e.date<=u.to&&scope.includes(e.b))
+ const fDoc=docs.slice().sort((a,b)=>b.date.localeCompare(a.date))
+ let docRows=[]
+ const panels=[['Net revenue',f.revenue,'Income statement'],['Pre-tax result',f.profit,'Income statement'],['Inventory',end[1200],'Inventory value'],['Trade payables',-end[2000],'Suppliers']]
+ if(heading==='Overview'){
+  top='<div class=metrics>'+panels.map(([label,n,tab])=>'<button class=kpi data-report="'+tab+'">'+label+'<strong>'+fmt(n)+'</strong><span>UGX</span></button>').join('')+'</div>'
+  headers=['Branch','Revenue','Gross profit','Pre-tax result','Stock','Payables']
+  for(const b of scope){const x=statements(books,[b],u.from,u.to);add(b,x.revenue,x.gross,x.profit,x.end[1200],-x.end[2000])}
+  note='Closing trial balance · Dr '+money(f.dr)+' = Cr '+money(f.cr)+' · Balance sheet difference '+money(f.assets-f.capital-f.retained-f.profit-f.liabilities)
+ }else if(heading==='Income statement')pnl()
+ else if(heading==='Balance sheet'){
+  for(const a of accounts.filter(a=>a<2000))add(coa[a],end[a])
+  add('Total assets',f.assets)
+  for(const a of accounts.filter(a=>a>=2000&&a<4000))add(coa[a],-end[a])
+  add('Total liabilities',f.liabilities);add('Prior earnings',f.retained);add('Period result',f.profit);add('Equity incl. branch clearing',f.capital+f.retained+f.profit);add('Liabilities and equity',f.liabilities+f.capital+f.retained+f.profit)
+  note='As of '+u.to+' · Interbranch balances eliminate across all shops.'
+ }else if(heading==='Changes in equity'){
+  const openingEquity=-opening[3000]-opening[3100]-opening[3200]+f.retained
+  add('Opening equity including prior earnings',openingEquity)
+  add('Net capital movement',-net(3000))
+  add('Opening balance adjustments',-net(3100))
+  add('Internal branch movement',-net(3200))
+  add('Pre-tax result',f.profit)
+  add('Closing equity',f.capital+f.retained+f.profit)
+  note='Internal branch movements cancel on consolidation.'
+ }else if(heading==='Cash flow'){
+  add('Opening till and bank',f.openingCash);for(const [k,v] of Object.entries(f.flows))add(k,v)
+  add('Net cash change',f.closingCash-f.openingCash);add('Closing till and bank',f.closingCash)
+  note='Till cash and bank only. Mobile and card clearing balances enter cash on settlement.'
+ }else if(heading==='Trial balance'){
+  headers=['Account','Opening Dr less Cr','Period Dr','Period Cr','Closing Dr','Closing Cr']
+  for(const a of accounts)add(a+' · '+coa[a],opening[a],turn[a].dr,turn[a].cr,Math.max(end[a],0),Math.max(-end[a],0))
+  add('Totals',0,plus(accounts,a=>turn[a].dr),plus(accounts,a=>turn[a].cr),f.dr,f.cr)
+ }else if(heading==='Chart of accounts'){
+  headers=['Code','Account','Class','Dr less Cr']
+  for(const a of accounts)add(String(a),coa[a],a<2000?'Asset':a<3000?'Liability':a<4000?'Equity / internal':a<5000?'Income':'Cost / expense',end[a])
+ }else if(heading==='General ledger'){
+  actions=accountSelect(accounts,u.a)
+  headers=['Date','Branch','Reference','Narration','Dr','Cr','Balance Dr less Cr']
+  let bal=opening[u.a]
+  add(u.from,'','Opening',coa[u.a],0,0,bal)
+  for(const l of ledger.filter(l=>l.a===u.a)){bal+=l.v;add(l.date,l.b,l.id,l.type+' · '+l.memo,Math.max(l.v,0),Math.max(-l.v,0),bal)}
+  paginate=true;note=coa[u.a]+' · Closing Dr less Cr '+money(bal)
+ }else if(heading==='Inventory value'){
+  headers=['Branch','Batch','Product','Expiry','Packs','Unit cost','Value']
+  if(u.to===kDay()){
+   for(const b of scope)for(const [k,l] of Object.entries(bookInv[b].lots)){const n=bookInv[b].qty[k];if(n)add(b,l.code,skuName(l.sku),l.expiry,n,l.cost,n*l.cost)}
+   note='At batch cost · stock ledger difference '+money(end[1200]-plus(scope,b=>stockValue(bookInv[b])))+'. Includes blocked stock until written off.'
+  }else{headers=['Branch','Inventory at cost'];for(const b of scope)add(b,statements(books,[b],u.from,u.to).end[1200]);note='Historical ledger balances. Batch detail is available for today only.'}
+  paginate=true
+ }else if(heading==='Suppliers'){
+  headers=['Supplier','Branch','Bill','Due','Billed','Paid','Outstanding','Status']
+  for(const e of selectedEvents.filter(e=>e.type==='Received'&&e.account===2000)){
+   const paid=plus(linked(e).filter(x=>x.date<=u.to),x=>x.amount),left=limitsOf(e)-paid
+   add(e.party,e.b,e.ref,e.due,limitsOf(e),paid,left,left===0?'Paid':e.due<u.to?'Overdue':'Open')
+  }
+  note='Payables as of '+u.to+' · '+money(-end[2000])+' · Record purchases through Receive stock.'
+ }else if(heading==='Expenses'){
+  headers=['Date','Branch','Type','Account','Description','UGX']
+  for(const l of ledger.filter(l=>l.a>=5100))add(l.date,l.b,l.type,coa[l.a],l.memo,l.v)
+  note='Expenses including losses · '+money(sums(costs)+net(5100));paginate=true
+ }else if(heading==='Reconciliation'){
+  if(!currencyCodes.includes(u.a))u.a=1010
+  actions=accountSelect(currencyCodes,u.a)+'<button id=reconcile>Check statement</button><button id=matchLines>Match statement rows</button>'
+  headers=['Date','Branch','Reference','Statement','Books','Difference']
+  for(const e of bookChecks.filter(e=>scope.includes(e.b)&&e.account===u.a&&e.date<=u.to)){
+   const book=statements(books,[e.b],e.date,e.date).end[e.account],value=e.example?book:e.amount
+   add(e.date,e.b,e.ref,value,book,value-book)
+  }
+  note=coa[u.a]+' · Closing '+money(cashBalance(u.a))+' · Balance checks only. Review individual entries in General ledger.'
+ }else if(heading==='VAT & EFRIS'){
+  headers=['Date','Branch','Source ID','Document','Reference','Treatment','Gross','VAT','Net','State']
+  for(const e of fDoc.filter(isFiscal)){
+   const m=e.type==='Sale'?1:-1
+   add(e.date,e.b,e.id,e.type,e.ref||'',e.treatment||'Review',m*e.amount,m*e.vat,m*(e.amount-e.vat),'Unsubmitted')
+  }
+  note='Output VAT '+money(-net(2100)||0)+' · Input VAT '+money(net(1300))+' · Net '+money(-net(2100)-net(1300)||0)+'. Internal review export only. No URA transmission, fiscal number or tax invoice.'
+  paginate=true
+ }else{
+  actions='<input id=docSearch type=search placeholder="Reference, branch or supplier"><button id=findDoc>Search</button>'
+  headers=['Date','Branch','Document','ID','Memo','UGX']
+  docRows=fDoc.filter(e=>[e.id,e.b,e.ref,e.party,e.memo,e.type].join(' ').toLowerCase().includes(u.q.toLowerCase()))
+  for(const e of docRows)add(e.date,e.b,e.type,e.id,[e.party,e.ref,e.memo].filter(Boolean).join(' · '),limitsOf(e))
+  note='Select a row to open the supporting document.';paginate=true
+ }
+ const start=paginate?u.page*40:0,visible=paginate?allRows.slice(start,start+40):allRows
+ board.innerHTML=`<div class="row tools"><h1>Accounting</h1><b class=label>${workspace()} · UGX</b><button class=push id=backSales>Sales dashboard</button><button id=refreshBooks>Refresh</button><button class=dark id=postBook>New entry</button></div>
+ <div class=filters><label>Branch<select id=bookBranch>${options([['','All 18 branches'],...keys.map(b=>[b,b])])}</select></label><label>From<input type=date id=startBooks value="${u.from}"></label><label>Through<input type=date id=endBooks value="${u.to}" max="${kDay()}"></label><button id=datesBook>Apply dates</button><button id=buy>Receive stock</button></div>
+ <div class=bookTabs>${tabs()}</div>
+ <section class=bookPaper><div class="row tools"><h2>${heading}</h2><button class=push id=csvBook>Export CSV</button><button id=printBook>Print / PDF</button></div>
+ <small>Pearl Chicken · ${workspace()} · ${u.branch||'All branches'} · ${u.from} to ${u.to} · UGX</small>${top}<p>${safe(note)}</p>
+ <div class="row tools">${actions}</div><div id=bookTable>${table(headers,visible)}</div>
+ ${paginate?'<div class="row tools"><button id=prev>Previous</button><span>'+Math.min(start+1,allRows.length)+'–'+Math.min(start+40,allRows.length)+' of '+allRows.length+'</span><button id=next>Next</button></div>':''}
+ <small>${sample?'Illustrative costs and exempt sales assumed for this demo. ':''}Management records · No fiscal submission · Use the full branch ledger for reporting, independent of sales chart filters.</small></section>`
+ const rerender=()=>{u.page=0;renderBooks()}
+ $('backSales').onclick=()=>dashboard(true)
+ $('bookBranch').value=u.branch;$('bookBranch').onchange=e=>{u.branch=e.target.value;rerender()}
+ $('datesBook').onclick=()=>{const a=$('startBooks').value,b=$('endBooks').value;if(!a||!b||a>b||b>kDay())return alert('Check the date range.');u.from=a;u.to=b;rerender()}
+ board.querySelectorAll('[data-report]').forEach(el=>el.onclick=()=>{u.tab=el.dataset.report;rerender();board.querySelector('.bookTabs .active')?.scrollIntoView({block:'nearest',inline:'nearest'})})
+ $('postBook').onclick=()=>newEntry('Expense')
+ $('buy').onclick=()=>inventory(u.branch||shop)
+ $('refreshBooks').onclick=run(loadBooks)
+ $('csvBook').onclick=()=>csvFile(heading,[headers,...allRows],u)
+ $('printBook').onclick=()=>{const target=$('bookTable');target.innerHTML=table(headers,allRows);document.body.classList.add('printing');try{print()}finally{document.body.classList.remove('printing');renderBooks()}}
+ if($('glCode'))$('glCode').onchange=e=>{u.a=+e.target.value;rerender()}
+ if($('reconcile')){
+ $('reconcile').onclick=()=>newEntry('Reconcile')
+ $('matchLines').onclick=()=>matchStatement(f.ledger.filter(l=>l.a===u.a),u)
+ }
+ if($('docSearch')){
+  $('docSearch').value=u.q;$('findDoc').onclick=()=>{u.q=$('docSearch').value;rerender()}
+  $('bookTable').querySelectorAll('tbody tr').forEach((tr,i)=>{tr.classList.add('docRow');tr.tabIndex=0;tr.onclick=()=>support(docRows[start+i]);tr.onkeydown=e=>{if(e.key==='Enter')tr.click()}})
+ }
+ if(paginate){$('prev').disabled=!start;$('next').disabled=start+40>=allRows.length;$('prev').onclick=()=>{u.page--;renderBooks()};$('next').onclick=()=>{u.page++;renderBooks()}}
+}
+const accountSelect=(list,a)=>'<select aria-label="Account" id=glCode>'+options(list.map(c=>[c,coa[c]])).replace('value="'+a+'"','selected value="'+a+'"')+'</select>'
+function support(e){
+ const entry=post(e)
+ show(workspace()+' · '+(e.type==='Sale'?'Sales invoice':safe(e.type)),'<h3>Pearl Chicken · '+safe(e.b)+'</h3><p>'+safe([e.date,e.id,e.party,e.ref,e.memo,e.to].filter(Boolean).join(' · '))+'</p>'+(e.items||[]).map(safe).join('<br>')+'<p>VAT '+money(e.vat||0)+' · Total '+money(limitsOf(e))+'</p>'+table(['Branch','Account','Dr','Cr'],entry.map(l=>[l.b,coa[l.a],Math.max(0,l.v),Math.max(0,-l.v)]))+'<small>Internal record only · Not a URA fiscal document</small><button class="full dark" onclick="print()">Print / PDF</button>')
+}
+function newEntry(initial){
+ if(!pos||!admin)return
+ const input=(id,title,type='text',val='')=>'<label>'+title+'<input id="'+id+'" type="'+type+'" maxlength=100 value="'+val+'"></label>'
+ const select=(id,title,values)=>'<label>'+title+'<select id="'+id+'">'+options(values)+'</select></label>'
+ const account=(id,title,codes)=>select(id,title,codes.map(c=>[c,coa[c]]))
+ const kinds=['Expense','Supplier payment','Settlement','Credit note','Reconcile','Journal','Opening']
+ show(workspace()+' · New entry',select('kind','Transaction',kinds.map(k=>[k,k]))+select('entryBranch','Branch',keys.map(b=>[b,b]))+'<div id=entryFields></div>'+input('bookDate','Posting date','date',kDay())+input('amountBook','Amount · UGX','number')+input('memoBook','Description / external reference')+'<button class="full dark" id=saveBook>Review & post</button>')
+ $('kind').value=initial;$('entryBranch').value=bookUI.branch||shop
+ let refs=[]
+ function fields(){
+ const b=$('entryBranch').value,t=$('kind').value
+ const debitCodes=accounts.filter(a=>![1200,2000,3200,4000,4100,5000,5100].includes(a))
+ let html=''
+ if(t==='Expense')html=account('deb','Expense category',expenses)+account('paid','Paid from',currencyCodes)+input('taxBook','Recoverable input VAT included · UGX','number','0')
+ if(t==='Settlement')html=account('paid','Deposit to bank from',[1000,1020,1030,1040])+input('feeBook','Fee deducted from gross · UGX','number','0')
+ if(t==='Reconcile')html=account('paid','Statement account',currencyCodes)+'<small>Enter the statement closing balance. This check does not change the books.</small>'
+ if(t==='Journal'||t==='Opening')html=account('deb','Debit',debitCodes)+account('paid','Credit',t==='Opening'?[3100,3000]:debitCodes)+'<small>Inventory and supplier balances must go through the stock and purchase workflows.</small>'
+ if(t==='Credit note'||t==='Supplier payment'){
+ const credit=t==='Credit note'
+ refs=books.filter(e=>e.b===b&&(credit?e.type==='Sale':e.type==='Received'&&e.account===2000)&&outstanding(e)>0).sort((a,b)=>b.date.localeCompare(a.date))
+ html=select('origin',credit?'Original receipt':'Supplier bill',refs.map((e,i)=>[i,[e.party,e.ref||e.id,e.date,money(outstanding(e))].filter(Boolean).join(' · ')]))+account('paid',credit?'Refund from':'Pay from',currencyCodes)+'<small>'+(refs.length?(credit?'Price allowance only. No stock is returned. VAT reverses proportionally.':'Choose an unpaid bill.'):'No eligible documents at this branch.')+'</small>'
+ }
+ $('entryFields').innerHTML=html
+ if(t==='Reconcile')$('paid').value=currencyCodes.includes(bookUI.a)?bookUI.a:1010
+ if(t==='Supplier payment')$('paid').value=1010
+ }
+ $('entryBranch').onchange=$('kind').onchange=fields;fields()
+ $('saveBook').onclick=async()=>{
+ const t=$('kind').value,b=$('entryBranch').value,date=$('bookDate').value,amount=Number($('amountBook').value),memo=$('memoBook').value.trim(),account=Number($('paid').value)
+ if(!date||date>kDay()||!memo||!$('amountBook').value||!Number.isSafeInteger(amount)||(t!=='Reconcile'&&amount<=0))return alert('Check date, whole UGX and reference.')
+ const e={id:crypto.randomUUID(),type:t,b,date,account,amount,memo}
+ if($('deb'))e.debit=Number($('deb').value)
+ if(e.debit===account)return alert('Debit and credit accounts must differ.')
+ if($('taxBook'))e.vat=Number($('taxBook').value)
+ if($('feeBook'))e.fee=Number($('feeBook').value)
+ if(!Number.isSafeInteger(e.fee??0)||(e.fee??0)<0||(e.fee??0)>=amount&&t!=='Reconcile'||!Number.isSafeInteger(e.vat??0)||(e.vat??0)<0||(e.vat??0)>amount&&t!=='Reconcile')return alert('Check VAT or fee.')
+ let original
+ if($('origin')){
+  original=refs[+$('origin').value]
+  if(!original||date<original.date||amount>outstanding(original))return alert('Check the linked document, date and remaining balance.')
+  e.link=original.id;e.ref=original.ref||original.id;e.party=original.party||''
+  if(t==='Credit note'){
+   const remaining=original.vat-plus(linked(original),x=>x.vat||0)
+   e.vat=Math.round(remaining*amount/outstanding(original));e.treatment=original.treatment
+  }
+ }
+ const lines=t==='Reconcile'?[]:post(e)
+ if(t==='Reconcile'){e.ref=memo;e.balance=statements(books,[b],date,date).end[account]}
+ if(!confirm(workspace()+' · '+t+' · '+b+' · '+date+'\n'+memo+'\n'+(lines.length?lines.map(l=>(l.v>0?'Dr ':'Cr ')+coa[l.a]+' '+money(Math.abs(l.v))).join('\n'):'Statement less books '+money(amount-e.balance))))return
+ const btn=$('saveBook');btn.disabled=true
+ try{
+  if(sample){
+   if(t==='Reconcile')bookChecks.push(e)
+   else simEvents.push(e)
+  }else{
+   await runTransaction(db,async tx=>{
+    if(original){
+     const guard=ref('financeControl','paid-'+original.id),paid=(await tx.get(guard)).data()?.value||0
+     if(paid!==limitsOf(original)-outstanding(original)||paid+amount>limitsOf(original))throw Error('Balance changed. Refresh first.')
+     tx.set(guard,{value:paid+amount})
+    }
+    tx.set(ref('finance',e.id),{...e,uid:auth.currentUser.uid,created:serverTimestamp()})
+   })
+  }
+ }catch(err){btn.disabled=false;return alert('Posting not confirmed. Refresh before retrying. '+err.message)}
+ bookUI.branch=b;bookUI.page=0;bookUI.q=''
+ if(date<bookUI.from)bookUI.from=date
+ if(date>bookUI.to)bookUI.to=date
+ bookUI.tab=t==='Reconcile'?'Reconciliation':'Documents'
+ if(t==='Reconcile'){bookUI.a=account;if(sample)demoRecs.push(e)}
+ await loadBooks()
+ }
+}
+let demoRecs=[]
+
+function matchStatement(ledger,u){
+ if(!u.branch)return alert('Choose one branch before matching external records.')
+ show('Match '+coa[u.a],'<p>'+u.branch+' · '+u.from+' to '+u.to+'</p><small>Paste one row per line with receipt ID or exact memo, then a comma and the signed amount in whole UGX. Use positive for money in, negative for money out. Omit headers and thousands separators. Matching runs locally.</small><textarea id=statementRows rows=7 style="width:100%" placeholder="D01-0-1,14300"></textarea><button id=matchNow class="full dark">Compare with ledger</button><div id=matchSummary></div>')
+ $('matchNow').onclick=()=>{
+  const parsed=$('statementRows').value.trim().split(/\r?\n/).map(line=>line.match(/^(.+)[,\t]\s*([+-]?\d+)\s*$/))
+  if(parsed.some(m=>!m||!Number.isSafeInteger(Number(m[2]))))return alert('Check references and signed whole amounts.')
+  const pool=ledger.slice(),matched=[]
+  for(const [,reference,amount] of parsed){
+   const key=reference.trim().toLowerCase()
+   const idx=pool.findIndex(l=>[l.id,l.memo].some(x=>String(x).trim().toLowerCase()===key)&&l.v===Number(amount))
+   const item=idx<0?null:pool.splice(idx,1)[0]
+   matched.push([item?'Matched':'Statement only',reference,Number(amount),item?.id||''])
+  }
+  const n=matched.filter(r=>r[0]==='Matched').length
+  const rows=matched.concat(pool.map(l=>['Books only',l.memo,l.v,l.id]))
+  const heads=['Status','Reference','UGX','Ledger ID']
+  $('matchSummary').innerHTML='<p>'+n+' matched · '+(parsed.length-n)+' statement only · '+pool.length+' books only</p><button class=full id=matchedCsv>Export full comparison</button>'+table(heads,rows.slice(0,20))+'<small>First 20 rows. Matching does not change account balances.</small>'
+  $('matchedCsv').onclick=()=>csvFile('matches', [heads,...rows],u)
+ }
+}
