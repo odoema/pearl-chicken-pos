@@ -13,12 +13,134 @@ service cloud.firestore {
    allow list, delete: if admin();
    allow create, update: if admin() && request.resource.data.keys().hasOnly(['branch']) && request.resource.data.branch is string;
   }
-  match /finance/{entry} {
-   allow read: if admin();
-   allow create: if admin() && request.resource.data.uid == request.auth.uid && request.resource.data.created == request.time;
+  function today(){return (request.time+duration.value(3,'h')).date();}
+  function pad(n){return (n<10?'0':'')+string(n);}
+  function iso(t){return string(t.year())+'-'+pad(t.month())+'-'+pad(t.day());}
+  function validDay(ms,s){return ms is int && ms%86400000==0 && ms>=946684800000 && iso(timestamp.value(ms))==s;}
+  function unlocked(t){
+   let path=/databases/$(database)/documents/control/period;
+   return t<=today() && (!exists(path)||get(path).data.until<t.toMillis());
   }
-  match /financeControl/{key} {
-   allow read, create, update: if admin();
+  function shopOK(b){return b in ['Bugolobi','Bukoto','Entebbe','Gayaza','Kabalagala','Kansanga','Kawempe','Kireka','Kisaasi','Luzira','Mukono','Nakulabye','Nansana','Ntinda','Old Kampala','Wandegeya','Nateete','Kyaliwajala'];}
+  function signed(d){return d.uid==request.auth.uid && d.created==request.time;}
+  function lockOK(d){
+   let old=request.method=='create'?0:resource.data.until;
+   return signed(d) && d.date==iso(today()) && d.before==(request.method=='create'?'':resource.data.after)
+    && d.reason is string && d.reason.size()>=6 && d.reason.size()<=180
+    && d.until!=old && d.type==(d.until>old?'Close':'Reopen')
+    && ((d.until==0 && d.after=='')||validDay(d.until,d.after))
+    && d.until<=today().toMillis() && getAfter(/databases/$(database)/documents/periodHistory/$(d.id)).data==d;
+  }
+  match /control/period {
+   allow get: if verified();
+   allow create,update: if admin() && lockOK(request.resource.data);
+  }
+  match /periodHistory/{id}{
+   allow read: if admin();
+   allow create: if admin() && signed(request.resource.data) && request.resource.data.id==id && getAfter(/databases/$(database)/documents/control/period).data==request.resource.data;
+  }
+  function manual(a){return a in [1000,1010,1020,1030,1040,1100,1300,1400,1500,1590,2100,2200,2300,3000,3100,6000,6010,6020,6030,6040,6050,6060,6070];}
+  function validPayment(d){
+   let key='paid-'+d.link;
+   let path=/databases/$(database)/documents/financeControl/$(key);
+   let old=exists(path)?get(path).data:{'value':0,'vat':0};
+   let after=getAfter(path).data;
+   let credit=d.type=='Credit note';
+   let bill=credit?get(/databases/$(database)/documents/branches/$(d.b)/sales/$(d.link)).data:get(/databases/$(database)/documents/inventoryEvents/$(d.link)).data;
+   let maximum=credit?bill.total:bill.cost*bill.n+bill.input;
+   return after.id==d.id && after.value==old.value+d.amount && after.value<=maximum
+    && after.vat==old.vat+d.get('vat',0)
+    && (credit?(bill.shop==d.b && d.ref==d.link && d.day>=(bill.paidAt+duration.value(3,'h')).date().toMillis() && d.vat==math.round((bill.tax-old.vat)*d.amount*1.0 / (maximum-old.value))):
+     (bill.from==d.b && bill.type=='Received' && bill.pay==2000 && bill.supplier==d.party && bill.bill==d.ref && d.day>=(bill.created+duration.value(3,'h')).date().toMillis()));
+  }
+  function validFinance(d){
+   let wallet=d.account in [1000,1010,1020,1030,1040];
+   return signed(d) && shopOK(d.b) && validDay(d.day,d.date) && unlocked(timestamp.value(d.day))
+    && d.memo is string && d.memo.size()>0 && d.memo.size()<=100
+    && d.amount is int && math.abs(d.amount)<=100000000000
+    && ((d.type=='Reconcile' && wallet && d.balance is int && d.ref==d.memo)
+    || (d.amount>0 && (
+     (d.type=='Expense' && wallet && d.debit in [6000,6010,6020,6030,6040,6050,6070] && d.vat is int && d.vat>=0 && d.vat<=d.amount)
+     || (d.type=='Settlement' && wallet && d.account!=1010 && d.fee is int && d.fee>=0 && d.fee<d.amount)
+     || (d.type in ['Supplier payment','Credit note'] && wallet && validPayment(d))
+     || (d.type in ['Opening','Journal'] && manual(d.debit) && manual(d.account) && d.account!=d.debit && (d.type=='Journal'||d.account in [3000,3100]))
+    )));
+  }
+  match /finance/{entry}{
+   allow read: if admin();
+   allow create: if admin() && request.resource.data.id==entry && validFinance(request.resource.data);
+  }
+  function controlOK(key,d){
+   return (key.matches('paid-.*') && getAfter(/databases/$(database)/documents/finance/$(d.id)).data.created==request.time
+    && key=='paid-'+getAfter(/databases/$(database)/documents/finance/$(d.id)).data.link)
+    || (request.method=='create' && key.matches('bill-.*') && getAfter(/databases/$(database)/documents/inventoryEvents/$(d.id)).data.created==request.time
+    && getAfter(/databases/$(database)/documents/inventoryEvents/$(d.id)).data.guard==key);
+  }
+  match /financeControl/{key}{
+   allow read: if admin();
+   allow create,update: if admin() && controlOK(key,request.resource.data);
+  }
+  function moveStock(b,s){
+   let e=getAfter(/databases/$(database)/documents/inventoryEvents/$(s.lastEvent)).data;
+   let old=request.method=='create'?{'qty':{},'lots':{},'limits':{},'log':[]}:resource.data;
+   let k=e.lotId;
+   let delta=e.type=='Received'||b==e.to?e.n:-e.n;
+   let i=string(e.sku);
+   return signed(e) && (b==e.from||b==e.to) && s.log[0].id==e.id
+    && s.diff(old).affectedKeys().hasOnly(['log','qty','lots','limits','lastEvent'])
+    && (e.type=='Threshold'?(s.qty==old.qty && s.lots==old.lots && s.limits.diff(old.limits).affectedKeys().hasOnly([i]) && s.limits[i]==e.n):
+    (s.limits==old.limits && s.qty.diff(old.qty).affectedKeys().hasOnly([k]) && s.qty[k]==old.qty.get(k,0)+delta && s.qty[k]>=0
+    && s.lots.diff(old.lots).affectedKeys().hasOnly([k]) && s.lots[k].code==e.code && s.lots[k].sku==e.sku && s.lots[k].cost==e.cost && s.lots[k].expiry==e.expiry
+    && (e.type=='Received'?(!(k in old.lots) && s.lots[k].tax==e.tax && validDay(s.lots[k].expires,e.expiry) && s.lots[k].expires>=today().toMillis()):
+     (b==e.to?s.lots[k]==get(/databases/$(database)/documents/inventory/$(e.from)).data.lots[k] && (!(k in old.lots)||old.lots[k]==s.lots[k]):old.lots[k]==s.lots[k]))));
+  }
+  function eventOK(e){
+   return signed(e) && e.date==iso(today()) && unlocked(today()) && shopOK(e.from)
+    && e.n is int && e.n>=1 && e.n<=99999 && e.sku is int && e.sku>=0 && e.sku<19
+    && getAfter(/databases/$(database)/documents/inventory/$(e.from)).data.lastEvent==e.id
+    && (e.type=='Transfer'?(shopOK(e.to) && e.to!=e.from && getAfter(/databases/$(database)/documents/inventory/$(e.to)).data.lastEvent==e.id && get(/databases/$(database)/documents/inventory/$(e.from)).data.lots[e.lotId].expires>=today().toMillis()):
+    (e.to=='' && (e.type in ['Write-off','Threshold'] ||
+    (e.type=='Received' && e.cost is int && e.cost>0 && e.cost<=100000000 && e.input is int && e.input>=0 && e.input<=e.cost*e.n
+    && e.pay in [1000,1010,2000] && e.tax in ['Exempt','Zero','Standard','Outside'] && e.supplier.size()>0 && e.bill.size()>0 && e.guard.matches('bill-.*')
+    && getAfter(/databases/$(database)/documents/financeControl/$(e.guard)).data.id==e.id))));
+  }
+  function price(i){return [14300,11000,8100,12900,6200,16900,20800,24700,12900,24500,13800,9100,4800,32500,11100,11500,16500,20400,7900][i];}
+  function term(i,r,stock){
+   let k=i<r.ids.size()?r.ids[i]:r.ids[0];
+   let lot=stock.lots[k];
+   let n=r.cuts[k];
+   let gross=price(lot.sku)*n;
+   return i>=r.ids.size()?[0,0,0]:[(lot.expires>=today().toMillis()?gross:-1000000000000),lot.cost*n,(lot.tax=='Standard'?math.round(gross*18.0 / 118):0)];
+  }
+  function partial(i,r,stock,d){
+   let a=term(i,r,stock);
+   let c=term(i+1,r,stock);
+   let e=term(i+2,r,stock);
+   let f=term(i+3,r,stock);
+   let g=term(i+4,r,stock);
+   let h=term(i+5,r,stock);
+   return d.gross==a[0]+c[0]+e[0]+f[0]+g[0]+h[0] && d.cost==a[1]+c[1]+e[1]+f[1]+g[1]+h[1] && d.tax==a[2]+c[2]+e[2]+f[2]+g[2]+h[2];
+  }
+  function validProof(b,id,p,d){
+   let sale=getAfter(/databases/$(database)/documents/branches/$(b)/sales/$(id)).data;
+   let stock=get(/databases/$(database)/documents/inventory/$(b)).data;
+   let i=int(p)*6;
+   return p in ['0','1','2','3'] && d.created==request.time && sale.paidAt==request.time && sale.uid==request.auth.uid && i<sale.ids.size()
+    && partial(i,sale,stock,d);
+  }
+  match /branches/{b}/sales/{id}/proof/{p}{
+   allow create: if assigned(b) && validProof(b,id,p,request.resource.data);
+  }
+  function proof(b,id,n,i){
+   return n>i*6?getAfter(/databases/$(database)/documents/branches/$(b)/sales/$(id)/proof/$(string(i))).data:{'gross':0,'cost':0,'tax':0};
+  }
+  function sumOK(b,id,r){
+   let n=r.ids.size();
+   let a=proof(b,id,n,0);
+   let c=proof(b,id,n,1);
+   let d=proof(b,id,n,2);
+   let e=proof(b,id,n,3);
+   return r.total==a.gross+c.gross+d.gross+e.gross && r.cost==a.cost+c.cost+d.cost+e.cost && r.tax==a.tax+c.tax+d.tax+e.tax;
   }
   match /managementDemo/{branch} { allow read: if admin(); }
   match /control/{id} { allow get: if admin(); }
@@ -27,8 +149,8 @@ service cloud.firestore {
    allow create,update: if admin() && request.resource.data.keys().hasOnly(['mtn','airtel'])
     && request.resource.data.mtn.matches('^([0-9]{6})?$') && request.resource.data.airtel.matches('^([0-9]{4,12})?$');
   }
-  function cutOK(i,ids,before,after) {
-   return ids.size() <= i || (after[ids[i]] is int && after[ids[i]] >= 0 && after[ids[i]] < before[ids[i]]);
+  function cutOK(i,ids,before,after,cuts) {
+   return ids.size() <= i || (after[ids[i]] is int && after[ids[i]] >= 0 && after[ids[i]] < before[ids[i]] && before[ids[i]]-after[ids[i]]==cuts[ids[i]] && cuts[ids[i]]<=99);
   }
   function deduction(b) {
    let old = resource.data;
@@ -37,40 +159,41 @@ service cloud.firestore {
    let receipt = getAfter(/databases/$(database)/documents/branches/$(b)/sales/$(next.lastSale)).data;
    return next.diff(old).affectedKeys().hasOnly(['qty','ids','lastSale','updated'])
     && next.updated == request.time && receipt.paidAt == request.time && receipt.uid == request.auth.uid
-    && receipt.ids == ids && ids is list && ids.size() > 0 && ids.size() <= 24
+    && receipt.ids == ids && ids is list && ids.size() > 0 && ids.size() <= 24 && ids.toSet().size()==ids.size() && receipt.cuts.keys().toSet()==ids.toSet()
     && next.qty.diff(old.qty).affectedKeys() == ids.toSet()
-    && cutOK(0,ids,old.qty,next.qty)
-    && cutOK(1,ids,old.qty,next.qty)
-    && cutOK(2,ids,old.qty,next.qty)
-    && cutOK(3,ids,old.qty,next.qty)
-    && cutOK(4,ids,old.qty,next.qty)
-    && cutOK(5,ids,old.qty,next.qty)
-    && cutOK(6,ids,old.qty,next.qty)
-    && cutOK(7,ids,old.qty,next.qty)
-    && cutOK(8,ids,old.qty,next.qty)
-    && cutOK(9,ids,old.qty,next.qty)
-    && cutOK(10,ids,old.qty,next.qty)
-    && cutOK(11,ids,old.qty,next.qty)
-    && cutOK(12,ids,old.qty,next.qty)
-    && cutOK(13,ids,old.qty,next.qty)
-    && cutOK(14,ids,old.qty,next.qty)
-    && cutOK(15,ids,old.qty,next.qty)
-    && cutOK(16,ids,old.qty,next.qty)
-    && cutOK(17,ids,old.qty,next.qty)
-    && cutOK(18,ids,old.qty,next.qty)
-    && cutOK(19,ids,old.qty,next.qty)
-    && cutOK(20,ids,old.qty,next.qty)
-    && cutOK(21,ids,old.qty,next.qty)
-    && cutOK(22,ids,old.qty,next.qty)
-    && cutOK(23,ids,old.qty,next.qty);
+    && cutOK(0,ids,old.qty,next.qty,receipt.cuts)
+    && cutOK(1,ids,old.qty,next.qty,receipt.cuts)
+    && cutOK(2,ids,old.qty,next.qty,receipt.cuts)
+    && cutOK(3,ids,old.qty,next.qty,receipt.cuts)
+    && cutOK(4,ids,old.qty,next.qty,receipt.cuts)
+    && cutOK(5,ids,old.qty,next.qty,receipt.cuts)
+    && cutOK(6,ids,old.qty,next.qty,receipt.cuts)
+    && cutOK(7,ids,old.qty,next.qty,receipt.cuts)
+    && cutOK(8,ids,old.qty,next.qty,receipt.cuts)
+    && cutOK(9,ids,old.qty,next.qty,receipt.cuts)
+    && cutOK(10,ids,old.qty,next.qty,receipt.cuts)
+    && cutOK(11,ids,old.qty,next.qty,receipt.cuts)
+    && cutOK(12,ids,old.qty,next.qty,receipt.cuts)
+    && cutOK(13,ids,old.qty,next.qty,receipt.cuts)
+    && cutOK(14,ids,old.qty,next.qty,receipt.cuts)
+    && cutOK(15,ids,old.qty,next.qty,receipt.cuts)
+    && cutOK(16,ids,old.qty,next.qty,receipt.cuts)
+    && cutOK(17,ids,old.qty,next.qty,receipt.cuts)
+    && cutOK(18,ids,old.qty,next.qty,receipt.cuts)
+    && cutOK(19,ids,old.qty,next.qty,receipt.cuts)
+    && cutOK(20,ids,old.qty,next.qty,receipt.cuts)
+    && cutOK(21,ids,old.qty,next.qty,receipt.cuts)
+    && cutOK(22,ids,old.qty,next.qty,receipt.cuts)
+    && cutOK(23,ids,old.qty,next.qty,receipt.cuts);
   }
   match /inventory/{b} {
    allow get: if assigned(b);
-   allow create: if admin();
-   allow update: if admin() || (assigned(b) && deduction(b));
+   allow create: if admin() && moveStock(b,request.resource.data);
+   allow update: if (assigned(b) && request.resource.data.diff(resource.data).affectedKeys().hasAny(["lastSale"]) && deduction(b)) || (admin() && moveStock(b,request.resource.data));
   }
   match /inventoryEvents/{id} {
-   allow read, create: if admin();
+   allow read: if admin();
+   allow create: if admin() && request.resource.data.id==id && eventOK(request.resource.data);
   }
   function linkedStock(b,id) {
    let next = getAfter(/databases/$(database)/documents/inventory/$(b)).data;
@@ -82,7 +205,7 @@ service cloud.firestore {
     && request.resource.data.cost is int && request.resource.data.cost > 0
     && request.resource.data.tax is int && request.resource.data.tax >= 0 && request.resource.data.tax <= request.resource.data.total
     && request.resource.data.treatment is string
-    && linkedStock(b,id)
+    && linkedStock(b,id) && unlocked(today()) && sumOK(b,id,request.resource.data)
     && request.resource.data.uid == request.auth.uid && request.resource.data.shop == b && request.resource.data.id == id
     && request.resource.data.total is int && request.resource.data.total > 0 && request.resource.data.change is int
     && request.resource.data.items is list && request.resource.data.items.size() in [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]

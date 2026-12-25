@@ -9,7 +9,7 @@ const ready=fetch('/__/firebase/init.json').then(r=>r.json()).then(config=>{
 }).catch(()=>{})
 const ref=(...path)=>doc(db,...path)
 const coll=type=>collection(db,'branches',shop,type)
-const run=fn=>async(...args)=>{try{await fn(...args)}catch(e){alert('Action failed. Check your connection and access. '+(e.code||''))}}
+const run=fn=>async(...args)=>{try{await fn(...args)}catch(e){alert(e.inventory?e.message:'Action failed. Check your connection and access. '+(e.code||''))}}
 const safe=escapeText
 function leave(){
  if(auth)signOut(auth)
@@ -96,7 +96,7 @@ board.id='board'
 document.body.append(board)
 const sumRows=rows=>rows.reduce((a,x)=>a+x.total,0)
 const kDay=(i=0)=>new Date(Date.now()-86400000*i).toLocaleDateString('sv-SE',{timeZone:'Africa/Kampala'})
-const emptyBoard=()=>{board.replaceChildren();board.hidden=true;document.querySelector('main').hidden=false;branch.disabled=pos&&!admin}
+const emptyBoard=()=>{board.replaceChildren();board.hidden=true;restoreBranch();document.querySelector('main').hidden=false;branch.disabled=pos&&!admin}
 window.inDemo=()=>!!sample
 window.clearBoard=()=>{forgetBooks();disposeAnalytics();sample=null;stockDemo=null;liveData=null;emptyBoard()}
 window.flipDemo=run(async()=>{
@@ -143,13 +143,13 @@ function take(s,basket){
 window.stockCheck=async()=>{
  const b=shop,basket=JSON.stringify(cart)
  try{
-  const s=await readStock(b)
+  await periodCheck(kDay());const s=await readStock(b)
   if(!pos||shop!==b||basket!==JSON.stringify(cart))return false
   const planned=take(structuredClone(s),cart);saleCost(s,planned.cuts,products);return true
  }catch(e){alert(e.inventory?e.message:'Cannot verify stock. Reconnect before taking payment.');return false}
 }
 window.saveSale=async r=>{
- const b=r.shop,basket={...cart}
+ await periodCheck(kDay());const b=r.shop,basket={...cart}
  let notices=[]
  const apply=s=>{
   const {ids,cuts}=take(s,basket)
@@ -167,8 +167,10 @@ window.saveSale=async r=>{
  }
  liveData=null
  await runTransaction(db,async tx=>{
-  const stock=stockRef(b),s=(await tx.get(stock)).data()||blank()
+  await periodCheck(kDay(),tx);const stock=stockRef(b),s=(await tx.get(stock)).data()||blank()
   const next=apply(s)
+  const parts=proofParts(s,r.cuts,products)
+  parts.forEach((part,i)=>tx.set(ref('branches',b,'sales',r.id,'proof',String(i)),{...part,created:serverTimestamp()}))
   tx.set(stock,{...next,updated:serverTimestamp()})
   tx.set(ref('branches',b,'sales',r.id),{...r,uid:auth.currentUser.uid,paidAt:serverTimestamp()})
  })
@@ -176,32 +178,32 @@ window.saveSale=async r=>{
 }
 const shift=async(b,other,action)=>{
  if(!admin||!pos)return
- const id=crypto.randomUUID()
+ await periodCheck(kDay());const id=crypto.randomUUID()
  function apply(s,t){
   const event={...action(s,t),id,date:kDay(),recorded:Date.now(),from:b,to:other||''}
   for(const inv of [s,t].filter(Boolean)){
    inv.log=[event,...inv.log].slice(0,60)
-   for(const k of Object.keys(inv.qty))if(!inv.qty[k]){delete inv.qty[k];delete inv.lots[k]}
+   inv.lastEvent=id
   }
   return event
  }
  if(sample){
   const s=structuredClone(stockDemo[b]),t=other?structuredClone(stockDemo[other]):null
-  const entry=movement(apply(s,t))
+  const m=apply(s,t),entry=movement(m);if(!entry)otherLog.push(stamp(m))
   if(entry){
    if(entry.ref&&simEvents.some(x=>x.type==='Received'&&x.b===b&&x.ref===entry.ref&&x.party===entry.party))throw Error('Duplicate supplier bill for this branch.')
-   post(entry);simEvents.push(entry)
+   post(entry);simEvents.push(stamp(entry))
   }
   stockDemo[b]=s;if(other)stockDemo[other]=t
  }else{
   await runTransaction(db,async tx=>{
-   const s=(await tx.get(stockRef(b))).data()||blank()
+   await periodCheck(kDay(),tx);const s=(await tx.get(stockRef(b))).data()||blank()
    const t=other?(await tx.get(stockRef(other))).data()||blank():null
    const event=apply(s,t)
    if(event.type==='Received'){
     const guard=ref('financeControl','bill-'+encodeURIComponent([b,event.supplier,event.bill].join('|').toLowerCase()))
     if((await tx.get(guard)).exists())throw Error('Duplicate supplier bill for this branch.')
-    tx.set(guard,{id})
+    event.guard=guard.id;tx.set(guard,{id})
    }
    if(movement(event))post(movement(event))
    tx.set(stockRef(b),s)
@@ -236,11 +238,11 @@ window.stockEdit=run(async(b,i)=>{
   const button=$('applyStock');button.disabled=true;modal.oncancel=e=>e.preventDefault()
   try{
    await shift(b,to,(src,dst)=>{
-    if(type==='receive')receive(src,key,{code,sku:i,expiry,cost:buy.cost,tax:buy.tax},n)
+    if(type==='receive')receive(src,key,{code,sku:i,expiry,expires:dayValue(expiry),cost:buy.cost,tax:buy.tax},n)
     if(type==='limit')src.limits[i]=n
     if(type==='transfer')transfer(src,dst,k,n,kDay())
     if(type==='remove'){if(!(src.qty[k]>=n))throw Error('Insufficient packs.');src.qty[k]-=n}
-    return {...(buy||{}),cost:buy?.cost??src.lots[k]?.cost??0,type:{receive:'Received',limit:'Threshold',transfer:'Transfer',remove:'Write-off'}[type],n,code,sku:i,expiry:expiry||src.lots[k]?.expiry||''}
+    return {lotId:buy?key:(k||''),...(buy||{}),cost:buy?.cost??src.lots[k]?.cost??0,type:{receive:'Received',limit:'Threshold',transfer:'Transfer',remove:'Write-off'}[type],n,code,sku:i,expiry:expiry||src.lots[k]?.expiry||''}
    })
   }catch(e){return alert('Change not confirmed. Check inventory before retrying. '+e.message)}
   finally{button.disabled=false;modal.oncancel=null}
@@ -362,7 +364,7 @@ function paint(){
  <div class=panels><div>${area('Products in matching baskets','Units sold · Select a product','<div class=productList>'+ (productBars||'No matching sales')+'</div>')}${area('Stock by branch','Current packs · Select a row','<div class=heatLine><b>Branch</b><b>Available</b><b>Due soon</b><b>Expired</b></div>'+stockHeat)}</div>
  ${area('Branch ranking','All branches · Other filters applied',rank.map(([b,n],i)=>'<button data-branch="'+b+'" class="ranking '+([f.branch,f.other].includes(b)?'chosen':'')+'"><div class=row>'+(i+1)+'. '+b+'<b class=push>'+money(n)+'</b></div><div class=meter><i style="width:'+100*n/Math.max(1,rank[0][1])+'%"></i></div></button>').join(''))}</div>`
  const choose=b=>{f.branch=f.branch===b&&!f.other?'':b;f.other='';paint()}
- $('scope').value=f.branch;$('compare').value=f.other
+ branchHeader(f.branch);$('scope').value=f.branch;$('compare').value=f.other
  $('scope').onchange=e=>{f.other='';set('branch',e.target.value)}
  $('compare').onchange=e=>{const b=e.target.value;if(!f.branch&&b)f.branch=shop!==b?shop:keys.find(x=>x!==b);set('other',b)}
  const range=(a,b)=>{if(!a||!b||a>b||b>kDay())return alert('Choose a valid start and end date through today.');Object.assign(f,{from:a,to:b,day:''});dashboard()}
@@ -407,8 +409,8 @@ const fmt=n=>n<0?'('+(-n).toLocaleString('en-US')+')':n.toLocaleString('en-US')
 const accounts=Object.keys(coa).map(Number)
 const currencyCodes=[1000,1010,1020,1030,1040]
 const expenses=accounts.filter(n=>n>=6000&&n!==6060)
-const bookTabs=['Overview','Income statement','Balance sheet','Changes in equity','Cash flow','Trial balance','General ledger','Chart of accounts','Inventory value','Suppliers','Expenses','Reconciliation','VAT & EFRIS','Documents']
-function forgetBooks(){demoRecs=[];bookVersion++;books=[];bookInv={};bookChecks=[];simEvents=[];bookUI={}}
+const bookTabs=['Overview','Period locks','Audit trail','Income statement','Balance sheet','Changes in equity','Cash flow','Trial balance','General ledger','Chart of accounts','Inventory value','Suppliers','Expenses','Reconciliation','VAT & EFRIS','Documents']
+function forgetBooks(){closed="";periodLog=[];otherLog=[];auditRows=[];demoRecs=[];bookVersion++;books=[];bookInv={};bookChecks=[];simEvents=[];bookUI={}}
 function getBooksSelection(){return bookUI.branch?[bookUI.branch]:keys}
 function table(headers,rows){
  return '<div class=tableWrap><table><thead><tr>'+headers.map(x=>'<th>'+safe(x)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(x=>'<td>'+safe(typeof x==='number'?fmt(x):String(x??''))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'
@@ -424,19 +426,24 @@ async function loadBooks(){
  if(!admin||!pos)return
  const token=++bookVersion,wasDemo=sample
  modal.close();board.innerHTML='<p>Reconciling ledgers…</p><button onclick="dashboard()">Sales dashboard</button>'
- let events=[],checks=[]
+ let events=[],checks=[],history=periodLog,cutoff=closed,extra=otherLog.slice()
  if(sample){
   events=simEvents.slice()
-  for(const b of keys)for(const r of sample[b].sales)events.push(saleEvent(r))
+  for(const b of keys)for(const r of sample[b].sales)events.push({...saleEvent(r),uid:r.uid,created:r.paidAt})
   checks=simChecks()
  }else{
+  const [lock,changes]=await Promise.all([getDoc(lockRef()),getDocs(collection(db,'periodHistory'))]);cutoff=lock.data()?.after||'';history=changes.docs.map(d=>d.data())
   const [entries,moves,...receipts]=await Promise.all([getDocs(collection(db,'finance')),getDocs(collection(db,'inventoryEvents')),...keys.map(b=>getDocs(collection(db,'branches',b,'sales')))])
   for(const d of entries.docs){const x=d.data();(x.type==='Reconcile'?checks:events).push(x)}
-  for(const d of moves.docs){const x=movement(d.data());if(x)events.push(x)}
-  for(const group of receipts)for(const d of group.docs)events.push(saleEvent(d.data()))
+  for(const d of moves.docs){const m=d.data(),x=movement(m);if(x)events.push({...x,uid:m.uid,created:m.created});else extra.push(m)}
+  for(const group of receipts)for(const d of group.docs)events.push({...saleEvent(d.data()),uid:d.data().uid,created:d.data().paidAt})
  }
  const inv=await stockMap(keys)
  if(token!==bookVersion||!admin||!pos||sample!==wasDemo||board.hidden)return
+ closed=cutoff;periodLog=history
+ auditRows=[...events,...checks,...extra].map(e=>trace(e,e.b||e.from,e.type,e.created||e.at,e.uid,[e.memo||e.code,e.to,e.amount??e.n].filter(Boolean).join(' · ')))
+ for(const h of history)auditRows.push(trace(h,'All',h.type,h.created||h.at,h.uid,(h.before||'Open')+' → '+(h.after||'Open')+' · '+h.reason))
+ auditRows.sort((a,b)=>(b.at||b.date).localeCompare(a.at||a.date))
  bookInv=inv;books=events;bookChecks=checks
  renderBooks()
 }
@@ -470,7 +477,14 @@ function renderBooks(){
  const fDoc=docs.slice().sort((a,b)=>b.date.localeCompare(a.date))
  let docRows=[]
  const panels=[['Net revenue',f.revenue,'Income statement'],['Pre-tax result',f.profit,'Income statement'],['Inventory',end[1200],'Inventory value'],['Trade payables',-end[2000],'Suppliers']]
- if(heading==='Overview'){
+ if(heading==='Audit trail'||heading==='Period locks'){
+  const lock=heading==='Period locks'
+  headers=['Posting date','Recorded UTC','Branch','Action','Reference','User ID','Details']
+  if(lock)actions=periodView()
+  for(const a of auditRows)if(lock? a.b==='All':(a.date>=u.from&&a.date<=u.to&&(scope.includes(a.b)||a.b==='All'||a.detail.includes(u.branch||'!!!'))))add(a.date,a.at||'Seed',a.b,a.kind,a.id,a.uid,a.detail)
+  note=lock?'Company-wide cutoff · All changes':'Accounting events and lock history · Dates in EAT. Seeded items may have no timestamp.'
+  paginate=true
+ }else if(heading==='Overview'){
   top='<div class=metrics>'+panels.map(([label,n,tab])=>'<button class=kpi data-report="'+tab+'">'+label+'<strong>'+fmt(n)+'</strong><span>UGX</span></button>').join('')+'</div>'
   headers=['Branch','Revenue','Gross profit','Pre-tax result','Stock','Payables']
   for(const b of scope){const x=statements(books,[b],u.from,u.to);add(b,x.revenue,x.gross,x.profit,x.end[1200],-x.end[2000])}
@@ -554,15 +568,16 @@ function renderBooks(){
  const start=paginate?u.page*40:0,visible=paginate?allRows.slice(start,start+40):allRows
  board.innerHTML=`<div class="row tools"><h1>Accounting</h1><b class=label>${workspace()} · UGX</b><button class=push id=backSales>Sales dashboard</button><button id=refreshBooks>Refresh</button><button class=dark id=postBook>New entry</button></div>
  <div class=filters><label>Branch<select id=bookBranch>${options([['','All 18 branches'],...keys.map(b=>[b,b])])}</select></label><label>From<input type=date id=startBooks value="${u.from}"></label><label>Through<input type=date id=endBooks value="${u.to}" max="${kDay()}"></label><button id=datesBook>Apply dates</button><button id=buy>Receive stock</button></div>
- <div class=bookTabs>${tabs()}</div>
+ <p id=lockState>All branches · ${closed?'Locked through '+safe(closed)+' inclusive':'No closed period'}</p><div class=bookTabs>${tabs()}</div>
  <section class=bookPaper><div class="row tools"><h2>${heading}</h2><button class=push id=csvBook>Export CSV</button><button id=printBook>Print / PDF</button></div>
  <small>Pearl Chicken · ${workspace()} · ${u.branch||'All branches'} · ${u.from} to ${u.to} · UGX</small>${top}<p>${safe(note)}</p>
  <div class="row tools">${actions}</div><div id=bookTable>${table(headers,visible)}</div>
  ${paginate?'<div class="row tools"><button id=prev>Previous</button><span>'+Math.min(start+1,allRows.length)+'–'+Math.min(start+40,allRows.length)+' of '+allRows.length+'</span><button id=next>Next</button></div>':''}
  <small>${sample?'Illustrative costs and exempt sales assumed for this demo. ':''}Management records · No fiscal submission · Use the full branch ledger for reporting, independent of sales chart filters.</small></section>`
  const rerender=()=>{u.page=0;renderBooks()}
+ if($('changePeriod'))$('changePeriod').onclick=run(adjustPeriod)
  $('backSales').onclick=()=>dashboard(true)
- $('bookBranch').value=u.branch;$('bookBranch').onchange=e=>{u.branch=e.target.value;rerender()}
+ branchHeader(u.branch);$('bookBranch').value=u.branch;$('bookBranch').onchange=e=>{u.branch=e.target.value;rerender()}
  $('datesBook').onclick=()=>{const a=$('startBooks').value,b=$('endBooks').value;if(!a||!b||a>b||b>kDay())return alert('Check the date range.');u.from=a;u.to=b;rerender()}
  board.querySelectorAll('[data-report]').forEach(el=>el.onclick=()=>{u.tab=el.dataset.report;rerender();board.querySelector('.bookTabs .active')?.scrollIntoView({block:'nearest',inline:'nearest'})})
  $('postBook').onclick=()=>newEntry('Expense')
@@ -632,6 +647,7 @@ function newEntry(initial){
    e.vat=Math.round(remaining*amount/outstanding(original));e.treatment=original.treatment
   }
  }
+ try{await periodCheck(date)}catch(err){return alert(err.message)}
  const lines=t==='Reconcile'?[]:post(e)
  if(t==='Reconcile'){e.ref=memo;e.balance=statements(books,[b],date,date).end[account]}
  if(!confirm(workspace()+' · '+t+' · '+b+' · '+date+'\n'+memo+'\n'+(lines.length?lines.map(l=>(l.v>0?'Dr ':'Cr ')+coa[l.a]+' '+money(Math.abs(l.v))).join('\n'):'Statement less books '+money(amount-e.balance))))return
@@ -639,13 +655,14 @@ function newEntry(initial){
  try{
   if(sample){
    if(t==='Reconcile')bookChecks.push(e)
-   else simEvents.push(e)
+   else simEvents.push(stamp(e))
   }else{
    await runTransaction(db,async tx=>{
+    await periodCheck(e.date,tx);e.day=dayValue(e.date)
     if(original){
      const guard=ref('financeControl','paid-'+original.id),paid=(await tx.get(guard)).data()?.value||0
      if(paid!==limitsOf(original)-outstanding(original)||paid+amount>limitsOf(original))throw Error('Balance changed. Refresh first.')
-     tx.set(guard,{value:paid+amount})
+     tx.set(guard,{value:paid+amount,id:e.id,vat:plus(linked(original),x=>x.vat||0)+(e.vat||0)})
     }
     tx.set(ref('finance',e.id),{...e,uid:auth.currentUser.uid,created:serverTimestamp()})
    })
@@ -681,3 +698,50 @@ function matchStatement(ledger,u){
   $('matchedCsv').onclick=()=>csvFile('matches', [heads,...rows],u)
  }
 }
+
+import {requireOpen,periodChange,dayValue,proofParts} from './controls.mjs'
+let closed='',periodLog=[],auditRows=[],otherLog=[]
+const lockRef=()=>ref('control','period')
+async function periodCheck(date,tx){
+ const cutoff=sample?closed:((await (tx?tx.get(lockRef()):getDoc(lockRef()))).data()?.after||'')
+ try{requireOpen(date,cutoff,kDay())}catch(e){warn(e.message)}
+}
+const actor=()=>auth.currentUser?.uid||'demo'
+function branchHeader(value){
+ branch.innerHTML=options([['','All 18 branches'],...keys.map(x=>[x,x])])
+ branch.disabled=false;branch.value=value;branch.title='Select branch'
+}
+const normalChange=branch.onchange
+branch.onchange=e=>{
+ if(!board.hidden&&admin){
+  const sel=$('bookBranch')||$('scope')
+  if(sel){sel.value=branch.value;sel.dispatchEvent(new Event('change'))}
+ }else normalChange(e)
+}
+function restoreBranch(){
+ branch.innerHTML=options(keys.map(x=>[x,x]));branch.value=shop
+}
+async function adjustPeriod(){
+ const next=$('closeDate').value,why=$('reason').value,old=closed
+ let change
+ try{change=periodChange(old,next,why,kDay())}catch(e){return alert(e.message)}
+ if(!confirm(workspace()+' · '+change.type+' across all 18 branches. New locked-through date: '+(next||'none')+'. '+why))return
+ const id=crypto.randomUUID()
+ const record={...change,id,uid:actor()}
+ if(sample){periodLog.unshift({...record,at:new Date().toISOString()});closed=next}
+ else await runTransaction(db,async tx=>{
+  const last=(await tx.get(lockRef())).data()?.after||''
+  if(last!==old)throw Error('Cutoff changed. Refresh before retrying.')
+  const entry={...record,created:serverTimestamp()}
+  tx.set(lockRef(),entry);tx.set(ref('periodHistory',id),entry)
+ })
+ await loadBooks()
+}
+function periodView(){
+ return '<div class=filters><label>Lock through · all branches<input type=date id=closeDate max="'+kDay()+'" value="'+(closed||bookUI.to)+'"></label><label>Reason<input id=reason maxlength=180 placeholder="Required for close or reopen"></label><button class=dark id=changePeriod>Review cutoff</button></div><p>Earlier dates reopen later periods. Clear the date to reopen all. Every change is recorded. This does not reset earnings.</p>'
+}
+function trace(e,b,kind,when,uid,detail){
+ const at=when?.toDate?.().toISOString()||when||''
+ return {b,date:e.date||String(at).slice(0,10),at,kind,id:e.id,uid:uid||'Demo system',detail}
+}
+function stamp(x){return {...x,uid:actor(),at:new Date().toISOString()}}

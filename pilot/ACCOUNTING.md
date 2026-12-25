@@ -52,3 +52,17 @@ The seven-day sample uses 5,262 sales and 5,604 accounting events including open
 Run `node accounts-test.mjs` in pilot to verify the controls, including VAT-bearing fixtures. The Firebase pilot reads all accounting history on opening the module. Monitor free reads. Refresh to include changes made elsewhere. Finance documents are administrator-only and client updates and deletes are denied. Finance control documents provide duplicate and balance checks. Costing follows actual batch deductions, with earliest eligible expiry first. The VAT calculator supports tax-inclusive 18% by batch, exempt, zero and outside-scope selections. Recoverable input VAT is user-entered.
 
 This is management software awaiting validation. It has no independent bank feeds, period locking, income tax computation, statutory filing, automated off-site backup or server-side recalculation of client-entered amounts. Validate business rules, account mappings, fiscal obligations and opening values with management and an accountant before live reliance. Earlier pilot data without batch costs needs review before migration.
+
+## Period control and audit
+
+**Accounting → Period locks** sets a company-wide inclusive cutoff using Kampala dates. A reason is required. Pick an earlier date to reopen subsequent days, or clear it to reopen all. The administrator can change the cutoff. No closing journals or automatic earnings resets are created. Do not perform a rehearsal in LIVE. Staff cannot change the cutoff.
+
+**Audit trail** displays the underlying append-only accounting records, inventory movements, checks and period history. It uses the authenticated UID and server timestamp for new live events, with the posting date as a separate field. Select the dates and export CSV. This is an accounting trail. Sign-in attempts, reads, denied writes and nonfinancial settings changes are outside its scope. Project owners using privileged database tools are outside client security rules.
+
+### Server checks and limits
+
+Firestore rules verify cutoff dates, branch assignment, posting types, permitted debit and credit accounts, amount ranges, VAT bounds and linked payment limits. Sale commits include the batch quantities, protected inventory changes and up to four validation records (six batches each). Rules recompute the aggregate price, cost and tax from the stock and fixed catalogue. Change both catalogue and rule price list in a coordinated release. The browser formats receipt text and reports. Reports and statement matching are not independently produced by an external accounting service.
+
+Each new sale consumes a receipt write, one inventory write and one to four validation writes. Monitor the Spark quotas. Prior live batches without expiry timestamps require migration before selling. The management pilot started without live inventory. Keep live data backups and trial a branch in a test environment before production use.
+
+Run `node controls-test.mjs` for the local purchase-to-ledger scenario and `node rules-test.cjs` for the simulator with the project configuration documented in README. The simulator uses mocked lookups and does not commit a live multi-document transaction.
