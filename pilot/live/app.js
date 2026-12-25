@@ -10,7 +10,7 @@ const demo=location.hostname.endsWith('github.io'),branch=$('branch'),modal=$('m
 let pos=false,filter=0,carts=[{},{}],cart=carts[0],total=0,shop=Object.hasOwn(shops,localStorage.shop)?localStorage.shop:'Mukono',promptInstall
 branch.innerHTML=Object.keys(shops).map(s=>'<option>'+s+'</option>').join('')
 branch.value=shop
-branch.onchange=()=>{if(pos&&total){if(!confirm('Clear basket and change branch?')){branch.value=shop;return}cart=carts[1]={}}shop=localStorage.shop=branch.value;render()}
+branch.onchange=()=>{if(pos&&typeof isManager==='function'&&isManager()&&$('board')&&!$('board').hidden){const next=branch.value;branch.value=shop;openTill(next);branch.value=shop;return}if(pos&&total){if(!confirm('Clear basket and change branch?')){branch.value=shop;return}cart=carts[1]={}}shop=localStorage.shop=branch.value;render()}
 $('mode').disabled=true
 function menu(){
 $('filters').innerHTML=['All items','Whole chicken','Chicken cuts','Packs','Offal'].map((s,i)=>'<button class="'+(filter===i?'active':'')+'" onclick="filter='+i+';menu()">'+s+'</button>').join('')

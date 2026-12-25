@@ -93,7 +93,8 @@ $('mode').disabled=false
 let sample=null,liveData=null
 const board=document.createElement('div')
 board.id='board'
-document.body.append(board)
+board.hidden=true
+ document.body.append(board)
 const sumRows=rows=>rows.reduce((a,x)=>a+x.total,0)
 const kDay=(i=0)=>new Date(Date.now()-86400000*i).toLocaleDateString('sv-SE',{timeZone:'Africa/Kampala'})
 const emptyBoard=()=>{board.replaceChildren();board.hidden=true;restoreBranch();document.querySelector('main').hidden=false;branch.disabled=pos&&!admin}
@@ -301,7 +302,7 @@ window.dashboard=run(async(refresh=false)=>{
  if(!admin||!pos)return
  const token=++requestId
  if(!state)state=resetFilters()
- modal.close();$('basket').classList.remove('open');branch.disabled=true
+ modal.close();$('basket').classList.remove('open');branch.disabled=false
  document.querySelector('main').hidden=true;board.hidden=false
  const {from,to}=state,key=from+'/'+to
  if(!sample&&(!liveData||refresh||liveData.key!==key)){
