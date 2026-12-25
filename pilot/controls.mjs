@@ -15,9 +15,9 @@ export function periodChange(before,after,reason,today){
 export function proofParts(s,cuts,products){
  const ids=Object.keys(cuts),parts=[]
  if(!ids.length||ids.length>24)throw Error('Invalid batch count')
- for(let i=0;i<ids.length;i+=6){
+ for(let i=0;i<ids.length;i+=4){
   const piece={gross:0,cost:0,tax:0}
-  for(const id of ids.slice(i,i+6)){
+  for(const id of ids.slice(i,i+4)){
    const lot=s.lots[id],n=cuts[id],x=products[lot.sku][2]*n
    if(!Number.isSafeInteger(n)||n<=0||n>99)throw Error('Bad batch quantity')
    piece.gross+=x;piece.cost+=n*lot.cost

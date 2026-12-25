@@ -12,7 +12,7 @@ export function details(s,i,day,soon){
 function check(n){if(!Number.isSafeInteger(n)||n<1||n>99999)throw Error('Enter a positive whole number up to 99,999.')}
 export function receive(s,id,lot,n){
  check(n)
- if(s.lots[id]&&['sku','expiry','code'].some(f=>s.lots[id][f]!==lot[f]))throw Error('Batch details differ.')
+ if(s.lots[id]&&['sku','expiry','code','cost','tax','expires'].some(f=>s.lots[id][f]!==lot[f]))throw Error('Batch details differ.')
  s.lots[id]={...lot};s.qty[id]=(s.qty[id]||0)+n
 }
 export function deduct(s,cart,day,products){

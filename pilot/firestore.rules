@@ -6,12 +6,12 @@ service cloud.firestore {
   }
   function admin() { return verified() && request.auth.token.email == 'owner@example.invalid'; }
   function assigned(b) {
-   return admin() || (verified() && get(/databases/$(database)/documents/staff/$(request.auth.token.email)).data.branch == b);
+   return shopOK(b) && (admin() || (verified() && get(/databases/$(database)/documents/staff/$(request.auth.token.email)).data.branch == b));
   }
   match /staff/{email} {
    allow get: if admin() || (verified() && email == request.auth.token.email);
    allow list, delete: if admin();
-   allow create, update: if admin() && request.resource.data.keys().hasOnly(['branch']) && request.resource.data.branch is string;
+   allow create, update: if admin() && request.resource.data.keys().hasOnly(['branch']) && shopOK(request.resource.data.branch);
   }
   function today(){return (request.time+duration.value(3,'h')).date();}
   function pad(n){return (n<10?'0':'')+string(n);}
@@ -71,7 +71,7 @@ service cloud.firestore {
    allow create: if admin() && request.resource.data.id==entry && validFinance(request.resource.data);
   }
   function controlOK(key,d){
-   return (key.matches('paid-.*') && getAfter(/databases/$(database)/documents/finance/$(d.id)).data.created==request.time
+   return (key.matches('paid-.*') && getAfter(/databases/$(database)/documents/finance/$(d.id)).data.type in ['Supplier payment','Credit note'] && getAfter(/databases/$(database)/documents/finance/$(d.id)).data.created==request.time
     && key=='paid-'+getAfter(/databases/$(database)/documents/finance/$(d.id)).data.link)
     || (request.method=='create' && key.matches('bill-.*') && getAfter(/databases/$(database)/documents/inventoryEvents/$(d.id)).data.created==request.time
     && getAfter(/databases/$(database)/documents/inventoryEvents/$(d.id)).data.guard==key);
@@ -105,34 +105,32 @@ service cloud.firestore {
     && getAfter(/databases/$(database)/documents/financeControl/$(e.guard)).data.id==e.id))));
   }
   function price(i){return [14300,11000,8100,12900,6200,16900,20800,24700,12900,24500,13800,9100,4800,32500,11100,11500,16500,20400,7900][i];}
-  function term(i,r,stock){
+  function term(i,r,stock,after){
    let k=i<r.ids.size()?r.ids[i]:r.ids[0];
    let lot=stock.lots[k];
    let n=r.cuts[k];
    let gross=price(lot.sku)*n;
-   return i>=r.ids.size()?[0,0,0]:[(lot.expires>=today().toMillis()?gross:-1000000000000),lot.cost*n,(lot.tax=='Standard'?math.round(gross*18.0 / 118):0)];
+   return i>=r.ids.size()?[0,0,0]:[(lot.expires>=today().toMillis() && cutOK(k,stock.qty,after,r.cuts)?gross:-1000000000000),lot.cost*n,(lot.tax=='Standard'?math.round(gross*18.0 / 118):0)];
   }
-  function partial(i,r,stock,d){
-   let a=term(i,r,stock);
-   let c=term(i+1,r,stock);
-   let e=term(i+2,r,stock);
-   let f=term(i+3,r,stock);
-   let g=term(i+4,r,stock);
-   let h=term(i+5,r,stock);
-   return d.gross==a[0]+c[0]+e[0]+f[0]+g[0]+h[0] && d.cost==a[1]+c[1]+e[1]+f[1]+g[1]+h[1] && d.tax==a[2]+c[2]+e[2]+f[2]+g[2]+h[2];
+  function partial(i,r,stock,d,after){
+   let a=term(i,r,stock,after);
+   let c=term(i+1,r,stock,after);
+   let e=term(i+2,r,stock,after);
+   let f=term(i+3,r,stock,after);
+   return d.gross>0 && d.gross==a[0]+c[0]+e[0]+f[0] && d.cost==a[1]+c[1]+e[1]+f[1] && d.tax==a[2]+c[2]+e[2]+f[2];
   }
   function validProof(b,id,p,d){
    let sale=getAfter(/databases/$(database)/documents/branches/$(b)/sales/$(id)).data;
    let stock=get(/databases/$(database)/documents/inventory/$(b)).data;
-   let i=int(p)*6;
-   return p in ['0','1','2','3'] && d.created==request.time && sale.paidAt==request.time && sale.uid==request.auth.uid && i<sale.ids.size()
-    && partial(i,sale,stock,d);
+   let i=int(p)*4;
+   return p in ['0','1','2','3','4','5'] && d.created==request.time && sale.paidAt==request.time && sale.uid==request.auth.uid && i<sale.ids.size()
+    && partial(i,sale,stock,d,getAfter(/databases/$(database)/documents/inventory/$(b)).data.qty);
   }
   match /branches/{b}/sales/{id}/proof/{p}{
    allow create: if assigned(b) && validProof(b,id,p,request.resource.data);
   }
   function proof(b,id,n,i){
-   return n>i*6?getAfter(/databases/$(database)/documents/branches/$(b)/sales/$(id)/proof/$(string(i))).data:{'gross':0,'cost':0,'tax':0};
+   return n>i*4?getAfter(/databases/$(database)/documents/branches/$(b)/sales/$(id)/proof/$(string(i))).data:{'gross':0,'cost':0,'tax':0};
   }
   function sumOK(b,id,r){
    let n=r.ids.size();
@@ -140,7 +138,9 @@ service cloud.firestore {
    let c=proof(b,id,n,1);
    let d=proof(b,id,n,2);
    let e=proof(b,id,n,3);
-   return r.total==a.gross+c.gross+d.gross+e.gross && r.cost==a.cost+c.cost+d.cost+e.cost && r.tax==a.tax+c.tax+d.tax+e.tax;
+   let f=proof(b,id,n,4);
+   let g=proof(b,id,n,5);
+   return r.total==a.gross+c.gross+d.gross+e.gross+f.gross+g.gross && r.cost==a.cost+c.cost+d.cost+e.cost+f.cost+g.cost && r.tax==a.tax+c.tax+d.tax+e.tax+f.tax+g.tax;
   }
   match /managementDemo/{branch} { allow read: if admin(); }
   match /control/{id} { allow get: if admin(); }
@@ -149,8 +149,10 @@ service cloud.firestore {
    allow create,update: if admin() && request.resource.data.keys().hasOnly(['mtn','airtel'])
     && request.resource.data.mtn.matches('^([0-9]{6})?$') && request.resource.data.airtel.matches('^([0-9]{4,12})?$');
   }
-  function cutOK(i,ids,before,after,cuts) {
-   return ids.size() <= i || (after[ids[i]] is int && after[ids[i]] >= 0 && after[ids[i]] < before[ids[i]] && before[ids[i]]-after[ids[i]]==cuts[ids[i]] && cuts[ids[i]]<=99);
+  function cutOK(k,before,after,cuts) {
+   let left=after[k];
+   let n=cuts[k];
+   return left is int && left>=0 && n is int && n>0 && n<=99 && before[k]-left==n;
   }
   function deduction(b) {
    let old = resource.data;
@@ -160,31 +162,7 @@ service cloud.firestore {
    return next.diff(old).affectedKeys().hasOnly(['qty','ids','lastSale','updated'])
     && next.updated == request.time && receipt.paidAt == request.time && receipt.uid == request.auth.uid
     && receipt.ids == ids && ids is list && ids.size() > 0 && ids.size() <= 24 && ids.toSet().size()==ids.size() && receipt.cuts.keys().toSet()==ids.toSet()
-    && next.qty.diff(old.qty).affectedKeys() == ids.toSet()
-    && cutOK(0,ids,old.qty,next.qty,receipt.cuts)
-    && cutOK(1,ids,old.qty,next.qty,receipt.cuts)
-    && cutOK(2,ids,old.qty,next.qty,receipt.cuts)
-    && cutOK(3,ids,old.qty,next.qty,receipt.cuts)
-    && cutOK(4,ids,old.qty,next.qty,receipt.cuts)
-    && cutOK(5,ids,old.qty,next.qty,receipt.cuts)
-    && cutOK(6,ids,old.qty,next.qty,receipt.cuts)
-    && cutOK(7,ids,old.qty,next.qty,receipt.cuts)
-    && cutOK(8,ids,old.qty,next.qty,receipt.cuts)
-    && cutOK(9,ids,old.qty,next.qty,receipt.cuts)
-    && cutOK(10,ids,old.qty,next.qty,receipt.cuts)
-    && cutOK(11,ids,old.qty,next.qty,receipt.cuts)
-    && cutOK(12,ids,old.qty,next.qty,receipt.cuts)
-    && cutOK(13,ids,old.qty,next.qty,receipt.cuts)
-    && cutOK(14,ids,old.qty,next.qty,receipt.cuts)
-    && cutOK(15,ids,old.qty,next.qty,receipt.cuts)
-    && cutOK(16,ids,old.qty,next.qty,receipt.cuts)
-    && cutOK(17,ids,old.qty,next.qty,receipt.cuts)
-    && cutOK(18,ids,old.qty,next.qty,receipt.cuts)
-    && cutOK(19,ids,old.qty,next.qty,receipt.cuts)
-    && cutOK(20,ids,old.qty,next.qty,receipt.cuts)
-    && cutOK(21,ids,old.qty,next.qty,receipt.cuts)
-    && cutOK(22,ids,old.qty,next.qty,receipt.cuts)
-    && cutOK(23,ids,old.qty,next.qty,receipt.cuts);
+    && next.qty.diff(old.qty).affectedKeys() == ids.toSet();
   }
   match /inventory/{b} {
    allow get: if assigned(b);
@@ -207,14 +185,14 @@ service cloud.firestore {
     && request.resource.data.treatment is string
     && linkedStock(b,id) && unlocked(today()) && sumOK(b,id,request.resource.data)
     && request.resource.data.uid == request.auth.uid && request.resource.data.shop == b && request.resource.data.id == id
-    && request.resource.data.total is int && request.resource.data.total > 0 && request.resource.data.change is int
-    && request.resource.data.items is list && request.resource.data.items.size() in [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]
+    && request.resource.data.total is int && request.resource.data.total > 0 && request.resource.data.change is int && request.resource.data.change>=0
+    && request.resource.data.items is list && request.resource.data.items.size()>0 && request.resource.data.items.size()<=19
     && request.resource.data.paidAt == request.time && request.resource.data.method in ['Cash','MTN MoMo','Airtel Money','Card'];
   }
   match /branches/{b}/orders/{id} {
    allow read: if assigned(b);
    allow create: if assigned(b) && request.resource.data.keys().hasOnly(['items','total','created','status','uid'])
-    && request.resource.data.uid == request.auth.uid && request.resource.data.created == request.time && request.resource.data.items is list
+    && request.resource.data.uid == request.auth.uid && request.resource.data.created == request.time && request.resource.data.items is list && request.resource.data.items.size()>0 && request.resource.data.items.size()<=19
     && request.resource.data.total is int && request.resource.data.total > 0 && request.resource.data.status == 'Received';
    allow update: if assigned(b) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
     && request.resource.data.status in ['Preparing','Ready','Collected','Cancelled'];
