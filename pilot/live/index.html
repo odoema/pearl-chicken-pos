@@ -4,7 +4,25 @@
 @media(max-width:1120px){#grid{grid-template-columns:repeat(2,1fr)}aside{width:300px}}
 @media(max-width:830px){aside{display:none}aside.open{display:block;position:fixed;inset:auto 0 0;width:100%;max-height:90dvh;box-shadow:0 0 0 100vh #080e35aa}#mobile{display:block;position:fixed;bottom:12px;width:94%;left:3%;padding:17px}#close{display:block}nav{height:auto;flex-wrap:wrap;padding:8px 0;gap:7px}nav img{width:55px}strong{font-size:17px}nav button,nav select{font-size:13px;padding:10px}main{margin-top:20px}.heading{flex-wrap:wrap}input{width:100%}h1{font-size:28px}#grid{gap:9px}article{padding:11px}#grid article .row{font-size:14px;gap:3px}#grid article button{width:34px;height:34px}h3{font-size:16px}#filters{margin:13px 0}nav select{max-width:125px}}
 @media print{body>*:not(dialog){display:none}dialog[open]{position:static;width:100%;max-height:none;border:none;box-shadow:none}dialog button{display:none}}
-#scanForm:not([hidden]){display:flex;gap:8px;margin:8px 0 14px}#scanBox{min-width:0;flex:1}#scanForm button{background:#172451;color:white}dialog{overflow-wrap:anywhere}dialog select,dialog input{max-width:100%}#desk{background:#ffcf42;color:#141e51}</style><link rel=stylesheet href="dashboard.css">
+#scanForm:not([hidden]){display:flex;gap:8px;margin:8px 0 14px}#scanBox{min-width:0;flex:1}#scanForm button{background:#172451;color:white}dialog{overflow-wrap:anywhere}dialog select,dialog input{max-width:100%}#desk{background:#ffcf42;color:#141e51}
+/* Responsive product-card text and mobile basket clearance */
+#grid article{min-width:0}
+#grid article h3{min-width:0;overflow-wrap:anywhere;line-height:1.25}
+#grid article small{min-width:0;white-space:normal;overflow-wrap:anywhere}
+#grid article .row{display:grid;grid-template-columns:minmax(0,1fr) 41px;column-gap:8px;align-items:center;min-width:0}
+#grid article .row{overflow-wrap:anywhere}
+#grid article .row button{flex:none;justify-self:end}
+@media(max-width:830px){
+  main{padding-bottom:92px}
+  #grid{padding-bottom:8px}
+  #grid article{min-width:0;padding:11px}
+  #grid article h3{font-size:16px;min-height:2.5em}
+  #grid article small{font-size:13px;line-height:1.4;min-height:2.8em;margin:5px 0 12px}
+  #grid article .row{grid-template-columns:minmax(0,1fr) 34px;column-gap:3px;font-size:14px}
+  #grid article .row button{width:34px;height:34px}
+  #mobile{z-index:20;bottom:calc(12px + env(safe-area-inset-bottom));max-width:94%;white-space:normal;line-height:1.25}
+}
+</style><link rel=stylesheet href="dashboard.css">
 <header><nav><img src=logo.png alt=Biyinzika><div><small>BIYINZIKA</small><strong>Pearl Chicken</strong></div><select class=push id=branch aria-label="Select branch"></select><button id=mode>Branch POS</button><button id=install>Install app</button></nav></header>
 <main><section><div class="row heading"><h1 id=heading>Shop chicken</h1><input class=push id=search type=search placeholder="Search chicken, cuts or weight…" aria-label="Search products"></div><form hidden id=scanForm onsubmit="event.preventDefault();scanProduct()"><input id=scanBox autocomplete=off placeholder="Scan barcode or PC001" aria-label="Product barcode"><button>+ Add</button></form><div id=filters></div><div id=grid></div><footer>Illustrative photos · Confirm price and availability with your branch before pickup.</footer></section>
 <button class="red" id=mobile onclick="$('basket').classList.add('open')"></button>
