@@ -1,0 +1,55 @@
+import fs from 'node:fs'
+import assert from 'node:assert/strict'
+import {buildSync} from 'esbuild'
+import * as sdk from 'firebase/firestore/lite'
+import {createRequire} from 'node:module'
+const {JSDOM}=createRequire(import.meta.url)(process.env.PEARL_UI)
+export async function exercise({a,names,read,stock,src,app,receiveLot,port,projectId}){
+ assert.equal(projectId,'demo-pearl-tests');assert.equal(port,8093)
+ const b=names[0]
+ await receiveLot(b,'ui-batch',0,20)
+ const dom=new JSDOM(fs.readFileSync('live/index.html','utf8'),{url:'https://example.invalid/'})
+ try{
+ const w=dom.window,$=id=>w.document.getElementById(id),alerts=[]
+ w.alert=msg=>alerts.push(msg);w.confirm=()=>true;w.scrollTo=()=>{}
+ w.HTMLDialogElement.prototype.showModal=function(){this.open=true}
+ w.HTMLDialogElement.prototype.close=function(){this.open=false}
+ w.localStorage.shop=b
+ w.sdk=sdk;w.testDb=a.db
+ const cloud=src.replace(/import .* from 'firebase\/app'/,'').replace(/import .* from 'firebase\/auth'/,'').replace(/import (.*) from 'firebase\/firestore\/lite'/g,'const $1=window.sdk').replace(/let auth,db,admin=false[\s\S]*?const ref=/,"let auth={currentUser:{uid:'owner'}},db=window.testDb,admin=true;const ready=Promise.resolve();const ref=")
+ const js=buildSync({stdin:{contents:cloud,resolveDir:process.cwd()},bundle:true,write:false,minify:true}).outputFiles[0].text
+ new Function('window','with(window){(function(){'+app+';\n'+js+'\npos=true;cart=carts[1];render()}).call(window)}')(w)
+ const press=async id=>{await $(id).onclick();assert.deepEqual(alerts,[],id+' · '+alerts.join(', '))}
+ await press('desk');$('drawerCash').value='20000';await press('toggleTill')
+ const scan=async()=>{$('scanBox').value='PC001';await w.scanProduct();assert.deepEqual(alerts,[])}
+ const pay=async()=>{await scan();await press('checkout');$('received').value='15000';$('received').oninput();assert.match($('change').textContent,/700/);await press('finish')}
+ Object.defineProperty(w.navigator,'onLine',{configurable:true,value:false})
+ await pay();assert.match($('modal').textContent,/PROVISIONAL/)
+ assert.equal((await stock(b)).qty['ui-batch'],20)
+ $('modal').close()
+ Object.defineProperty(w.navigator,'onLine',{value:true})
+ await w.reloadTill();await w.reloadTill()
+ assert.equal((await stock(b)).qty['ui-batch'],19)
+ assert.match($('desk').textContent,/1 sales/)
+ await pay();assert.match($('modal').textContent,/Print receipt/)
+ const receiptId=(await read(a.reg.current(b,a.uid))).last
+ $('modal').close()
+ await press('desk');await press('refundDesk');$('why').value='Test refund';$('refundId').value=receiptId;await press('refundSale')
+ assert.equal((await read(a.ref('financeControl','paid-'+receiptId))).value,14300)
+ $('modal').close();await press('desk');$('drawerCash').value='48600';await press('toggleTill')
+ assert.equal(await read(a.reg.current(b,a.uid)),undefined)
+ $('modal').close()
+ await press('desk');$('drawerCash').value='0';await press('toggleTill')
+ for(const method of ['MTN MoMo','Airtel Money']){
+  await scan();await press('checkout');$('method').value=method;await $('method').onchange()
+  $('checkedPay').checked=true;$('payRef').value='pay99001'
+  $('member').value='CARD-99001';await press('finish')
+  assert.match($('modal').textContent,/PAY99001/)
+  $('modal').close()
+ }
+ assert.equal((await read(a.ref('members','CARD-99001'))).points,2)
+ await press('desk');$('drawerCash').value='0';await press('toggleTill')
+ console.log('PASS UI mobile reference verification and two stamps')
+ console.log('PASS UI open, scan, offline cash, reconnect twice, online receipt, refund, shift close')
+ }finally{dom.window.close()}
+}

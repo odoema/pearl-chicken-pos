@@ -1,0 +1,33 @@
+# Branch register • deployment guide
+
+The register works with the same 18 branch IDs as the existing dashboard. No branch or transaction data is seeded by deployment. Reload all tills together before taking payments. Older clients will fail the new open-shift check.
+
+## Start a shift
+
+Sign in with Staff · Google. Administrators start in the management demo. Choose the branch and Open till. On a phone tap Review sale even with an empty basket. Open or resume shift, enter the opening float in whole UGX, then Open shift. Use one device per cashier and branch. Keep each person's credentials separate.
+
+Practice with PC001 twice. The two Griller Plates cost UGX 28,600. Enter UGX 30,000 cash and check UGX 1,400 change. Simulate only in DEMO. View your receipt, the batch numbers and the remaining stock. Check Daily close & receipts before repeating any payment with an uncertain result.
+
+## Equipment
+
+- A keyboard scanner should send a final Enter to the barcode input. PC001 through PC019 are internal test codes. The administrator maps actual codes under Register → Barcode directory. Reopen Register on other tills to reload the directory.
+- Choose 58 mm, 80 mm or standard paper under Printer & cash drawer. Match the system driver settings. Print a test slip first. Browser printing uses the operating system dialog. Do not configure an automatic drawer kick on a shared or unattended printer.
+- A manager with an open live shift can trigger a compatible ESC/POS serial printer drawer manually after confirmation. Check the printer manual, 9600 baud, pin 2, and Web Serial support first. Demo hardware actions are simulated. No hardware certification is implied.
+
+## Payment, loyalty and corrections
+
+MTN MoMo and Airtel Money require external confirmation. Enter a unique payment reference after verifying settlement. Confirm merchant details with management. There is no automated debit, callback, card capture or transfer of money. Do not enter customer PINs. Use fictional references in demo.
+
+Issue an optional anonymous card before online payment or enter an existing card. Give the customer the ID. Each linked receipt can earn one stamp. Ten stamps give Gold status without a cash discount. A pending stamp can be retried in Loyalty balance using both card and receipt IDs. Do not collect phone numbers. Credits do not reverse visit stamps.
+
+Managers can void an unpaid basket with a reason, cancel an uncollected pickup or record a full credit against an uncredited receipt. Draft basket edits are not fiscal voids. For a partial credit use Accounting → New entry → Credit note. Use a separate payout fund. No goods are automatically restocked. Check accounting documents and actual repayment independently.
+
+## Offline and closing
+
+Open a shift online and keep the authenticated session running. When the browser reports offline, only provisional cash sales can be queued. The register checks the last available stock snapshot. A queued receipt has no guaranteed stock reservation. The device stores pending receipts locally. Never clear site storage or uninstall while receipts are pending. Reconnect on the same browser, account and branch. After a reload, sign in again and reopen that till. The queue retries on reconnect and while the till is active. Confirm there are zero pending sales. On conflict, download the pending records, preserve them and reconcile with an administrator. Never retake cash. Synced receipts post at server acceptance time. A locked original day blocks posting.
+
+Under Shift enter the physical cash count including float. Expected cash equals float plus gross shift cash receipts. Keep payouts, deposits and expenses separate. Review the difference before confirming. Previous closes displays the most recent 25 branch closes. Check non-cash totals separately.
+
+## Testing
+
+Run the tests from pilot with the Java and FIRESTORE_JAR setup in EMULATOR-RESULTS.md. For the optional interface test install jsdom@26 outside the production bundle and point PEARL_UI to the absolute path of its installed package directory. Run node run-emulator.mjs. This uses a local demo project only. Test physical devices and provider onboarding before any operational rollout. Monitor the free-tier read and write ceilings. Each posted sale also updates a register. Loyalty and mobile reference records cost additional writes.

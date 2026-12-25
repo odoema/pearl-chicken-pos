@@ -42,3 +42,11 @@ This covers application transactions through Firestore. Browser rendering, insta
     PASS payments, credits and rollback
     PASS simultaneous checkout
     PASS 24 batches, revocation and 175 expected denials
+
+## Register update
+
+The expanded emulator run passed on all 18 branches. It included 337 expected denials, shift openings and audited closes, rejected cashier voids, manager cancellations, barcode permissions, cross-branch loyalty stamps and duplicate mobile reference rollback.
+
+A separate jsdom scenario ran against the same isolated Firestore instance. It opened the register, scanned PC001, simulated an offline cash sale, reconnected twice, verified one stock deduction, posted an online sale and linked credit, and checked shift closure. Both mobile reference forms and the two resulting stamps passed. The test substitutes an emulator identity for Google login. It does not exercise payment providers, physical printers, drawers or scanner electronics.
+
+See [the register guide](REGISTER.md) for setup, trade-offs and test configuration.

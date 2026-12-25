@@ -12,7 +12,7 @@ const coll=type=>collection(db,'branches',shop,type)
 const run=fn=>async(...args)=>{try{await fn(...args)}catch(e){alert(e.inventory?e.message:'Action failed. Check your connection and access. '+(e.code||''))}}
 const safe=escapeText
 function leave(){
- if(auth)signOut(auth)
+ active.clear();codesMap={};forgetRegisters();if(auth)signOut(auth)
  clearBoard();branch.disabled=false;admin=false;pos=false;cart=carts[0];carts[1]={};branch.disabled=false;modal.close();modal.replaceChildren();render()
 }
 window.logout=leave
@@ -31,7 +31,7 @@ $('mode').onclick=run(async()=>{
    if(!Object.hasOwn(shops,b)){leave();return alert('No branch assigned. Ask the administrator to add your Google email.')}
    shop=branch.value=b;branch.disabled=true
   }
-  pos=true;cart=carts[1];render();if(admin)await flipDemo()
+  pos=true;cart=carts[1];render();if(admin)await flipDemo();else await reconnect()
  }catch(e){leave();throw e}
 })
 window.isManager=()=>admin
@@ -83,10 +83,10 @@ window.queueView=run(async()=>{
  show((sample?'DEMO · ':'')+shop+' pickups','<small>Latest 50 staff-entered pickups · Refresh to sync</small><button class=full onclick="queueView()">Refresh</button>'+(cart&&total?'<button class="full dark" id=hold>Save basket as pickup · '+money(total)+'</button>':'')+docs.map(d=>{let r=d.data();return '<hr><b>'+safe(d.id.slice(0,6))+' · '+money(r.total)+'</b><p>'+r.items.map(safe).join('<br>')+'</p><select class=status>'+['Received','Preparing','Ready','Collected','Cancelled'].map(s=>'<option '+(r.status===s?'selected':'')+' '+(s==='Received'?'disabled':'')+'>'+s+'</option>').join('')+'</select>'}).join(''))
  if($('hold'))$('hold').onclick=run(async()=>{const d=doc(coll('orders'));$('hold').disabled=true;if(sample)sample[shop].orders.unshift({id:d.id.slice(0,6),items:lines(cart),total,status:"Received"});else await setDoc(d,{uid:auth.currentUser.uid,items:lines(cart),total,status:'Received',created:serverTimestamp()});cart=carts[1]={};render();queueView()})
  modal.querySelectorAll('.status').forEach((el,i)=>{
- const a=document.createElement('button');a.textContent='Print pickup ticket';a.className='full';el.after(a)
+ el.disabled=['Collected','Cancelled'].includes(docs[i].data().status);const a=document.createElement('button');a.textContent='Print pickup ticket';a.className='full';el.after(a)
  a.onclick=()=>{const r=docs[i].data();show(workspace()+' · Pickup ticket','<h3>'+safe(shop)+'</h3><p>'+safe(docs[i].id)+' · '+safe(r.status)+'</p>'+r.items.map(safe).join('<br>')+'<h3>'+money(r.total)+'</h3><p>Pickup request only · Payment unverified</p><button class=full onclick="print()">Print / Save PDF</button>')}
  })
- modal.querySelectorAll('.status').forEach((el,i)=>el.onchange=run(async()=>{if(sample)docs[i].ref.status=el.value;else await updateDoc(docs[i].ref,{status:el.value});queueView()}))
+ modal.querySelectorAll('.status').forEach((el,i)=>el.onchange=run(async()=>{if(el.value==='Cancelled'){if(!admin){alert('Manager approval required.');return queueView()}const reason=prompt('Manager cancellation reason');if(!reason||reason.trim().length<5)return queueView();const update={status:el.value,reason:reason.trim(),approvedBy:actor(),cancelled:serverTimestamp()};if(sample)Object.assign(docs[i].ref,update);else await updateDoc(docs[i].ref,update)}else if(sample)docs[i].ref.status=el.value;else await updateDoc(docs[i].ref,{status:el.value});queueView()}))
 })
 $('mode').disabled=false
 
@@ -103,7 +103,7 @@ window.clearBoard=()=>{forgetBooks();disposeAnalytics();sample=null;stockDemo=nu
 window.flipDemo=run(async()=>{
  if(!admin||!pos)return
  if(total&&!confirm('Clear the current basket and change workspaces?'))return
- if(sample){forgetBooks();sample=null;stockDemo=null;liveData=null}
+ forgetRegisters();if(sample){forgetBooks();sample=null;stockDemo=null;liveData=null}
  else{
  board.inert=true
  let snapshots
@@ -123,7 +123,7 @@ window.flipDemo=run(async()=>{
 window.openTill=b=>{
  if(b&&b!==shop&&total&&!confirm('Clear basket and switch branch?'))return
  if(b&&b!==shop){shop=branch.value=b;cart=carts[1]={}}
- requestId++;emptyBoard();render();scrollTo(0,0)
+ requestId++;emptyBoard();render();scrollTo(0,0);reconnect()
 }
 import {runTransaction} from 'firebase/firestore/lite'
 import {blank,receive,deduct,transfer,details,seedInventory,label} from './inventory.mjs'
@@ -149,8 +149,8 @@ window.stockCheck=async()=>{
   const planned=take(structuredClone(s),cart);saleCost(s,planned.cuts,products);return true
  }catch(e){alert(e.inventory?e.message:'Cannot verify stock. Reconnect before taking payment.');return false}
 }
-window.saveSale=async r=>{
- await periodCheck(kDay());const b=r.shop,basket={...cart}
+window.saveSale=async (r,selected=cart)=>{
+ await periodCheck(kDay());const b=r.shop,basket={...selected}
  let notices=[]
  const apply=s=>{
   const {ids,cuts}=take(s,basket)
@@ -162,7 +162,8 @@ window.saveSale=async r=>{
   return {...s,ids,lastSale:r.id}
  }
  if(sample){
-  stockDemo[b]=apply(structuredClone(stockDemo[b]))
+  const planned=apply(structuredClone(stockDemo[b]))
+  demoShiftSale(r);stockDemo[b]=planned
   r.alerts=notices;sample[b].sales.push({...r,day:0,uid:'Demo till',paidAt:{toDate:()=>new Date()}})
   return
  }
@@ -171,6 +172,7 @@ window.saveSale=async r=>{
   await periodCheck(kDay(),tx);const stock=stockRef(b),s=(await tx.get(stock)).data()||blank()
   const next=apply(s)
   const parts=proofParts(s,r.cuts,products)
+  await registerOps.writeSale(tx,b,auth.currentUser.uid,r)
   parts.forEach((part,i)=>tx.set(ref('branches',b,'sales',r.id,'proof',String(i)),{...part,created:serverTimestamp()}))
   tx.set(stock,{...next,updated:serverTimestamp()})
   tx.set(ref('branches',b,'sales',r.id),{...r,uid:auth.currentUser.uid,paidAt:serverTimestamp()})
@@ -746,3 +748,304 @@ function trace(e,b,kind,when,uid,detail){
  return {b,date:e.date||String(at).slice(0,10),at,kind,id:e.id,uid:uid||'Demo system',detail}
 }
 function stamp(x){return {...x,uid:actor(),at:new Date().toISOString()}}
+import {register,skuOf,codeOf,pulse,earn,networks,shiftSale,saleKey} from './register.mjs'
+const registerOps=register({ref,serverTimestamp})
+const onTill=()=>pos&&auth?.currentUser&&board.hidden
+const regKey=(b=shop)=>actor()+'|'+b
+const sessionKey=()=>workspace()+'|'+regKey()
+const active=new Map(),demoPays=new Set(),demoClaims=new Set(),cards=new Map()
+let codesMap={},syncing=false
+const uuid=()=>crypto.randomUUID()
+const here=()=>active.get(sessionKey())
+const queuePrefix=()=> 'pearl:cash:'+regKey()+':'
+const jobs=()=>sample?[]:Object.keys(localStorage).filter(x=>x.startsWith(queuePrefix())).map(k=>JSON.parse(localStorage[k])).sort((a,b)=>a.time-b.time)
+const localError=fn=>async(...args)=>{try{return await fn(...args)}catch(e){alert(e.code?'Unable to confirm. Check the shift and network. '+e.code:e.message)}}
+function demoShiftSale(r){
+ const state=here(),next=shiftSale(state.s,r)
+ if(networks.includes(r.method)){
+  const k=saleKey(r)
+  if(demoPays.has(k))warn('Payment reference already used.')
+  demoPays.add(k)
+ }
+ state.s=next
+}
+function forgetRegisters(){
+ for(const key of active.keys())if(key.startsWith('DEMO|'))active.delete(key)
+ practiceMap={};demoPays.clear();cards.clear();demoClaims.clear()
+}
+const refreshTill=()=>{if(onTill())render()}
+async function resumeTill(){
+ if(!onTill()||sample||!navigator.onLine)return
+ const key=sessionKey(),b=shop,u=actor()
+ const [doc,s,codes]=await Promise.all([getDoc(registerOps.current(b,u)),readStock(b),getDocs(collection(db,'barcodes'))])
+ if(!onTill()||key!==sessionKey())return
+ codesMap=Object.fromEntries(codes.docs.map(x=>[x.id,x.data().sku]))
+ if(doc.exists())active.set(key,{s:doc.data(),snapshot:s})
+ else active.delete(key)
+ refreshTill()
+}
+function fieldMoney(id){
+ const el=$(id),n=Number(el.value)
+ if(!el.value.trim()||!Number.isSafeInteger(n)||n<0||n>1e9)throw Error('Enter whole UGX from 0 to 1 billion.')
+ return n
+}
+const tool=(id,title)=>'<button class="full" id="'+id+'">'+title+'</button>'
+function bind(id,fn){$(id).onclick=localError(fn)}
+window.registerView=localError(async()=>{
+ const key=sessionKey(),b=shop,u=actor()
+ if(!sample&&navigator.onLine)await resumeTill()
+ if(!onTill()||sessionKey()!==key)return
+ const s=here()?.s,q=jobs()
+ show(workspace()+' · '+b+' register',(s?'<p>Shift '+safe(s.id.slice(0,8))+' · '+s.count+' receipts</p><p>Float '+money(s.float)+' · Cash sales '+money(s.cash)+'</p><b>Expected before payouts '+money(s.cash+s.float)+'</b><p>Use a separate payout drawer for refunds.</p>':'<p>Open a shift online to cache current stock for this session.</p>')+
+ (q.length?'<h3>'+q.length+' pending cash sales</h3>'+q.map(j=>'<p>'+safe(j.r.id)+' · '+money(j.r.total)+' · '+safe(j.error||'Waiting for sync')+'</p>').join('')+tool('retrySync','Retry sync')+tool('exportQueue','Download pending records'):'')+
+ '<label>'+(s?'Cash counted including float':'Opening float')+' · UGX<input id=drawerCash type=number min=0></label>'+tool('toggleTill',s?'Review & close shift':'Open shift')+tool('shiftHistory','Previous closes')+tool('scanSetup','Barcode directory')+tool('perks','Loyalty balance')+tool('hardware','Printer & cash drawer')+(admin?tool('refundDesk','Manager refunds & voids'):''))
+ if(q.length){
+  bind('retrySync',async()=>{await syncSales();await registerView()})
+  bind('exportQueue',()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(q)],{type:'application/json'}));a.download='pending-'+b+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)})
+ }
+ bind('toggleTill',async()=>{
+  if(key!==sessionKey()||!onTill())return
+  const amount=fieldMoney('drawerCash')
+  if(!sample&&!navigator.onLine)throw Error('Reconnect to open or close.')
+  if(s&&(total||jobs().length||syncing))throw Error('Complete the basket and sync pending receipts before closing.')
+  if(s&&!confirm('Close '+b+' shift? Variance '+money(amount-s.float-s.cash)))return
+  $('toggleTill').disabled=true
+  if(s){
+   if(sample)(sample[b].closes??=[]).unshift({...s,counted:amount,variance:amount-s.cash-s.float})
+   else await runTransaction(db,tx=>registerOps.close(tx,b,u,s.id,amount,s.count))
+   active.delete(key)
+  }else{
+   const id=uuid()
+   if(sample)active.set(key,{s:{id,float:amount,cash:0,count:0}})
+   else {await runTransaction(db,tx=>registerOps.open(tx,b,u,id,amount));await resumeTill()}
+  }
+  modal.close();refreshTill()
+ })
+ bind('shiftHistory',async()=>{
+  const data=sample?sample[b].closes||[]:(await getDocs(query(collection(db,'branches',b,'shifts'),orderBy('closed','desc'),limit(25)))).docs.map(x=>x.data())
+  show(b+' · Recent closes',data.map(x=>'<p>'+safe(x.closed?.toDate().toLocaleString()||'Demo')+' · '+safe(x.id.slice(0,8))+' · '+safe(x.uid||'Demo')+'<br>'+x.count+' receipts · Counted '+money(x.counted)+' · Difference '+money(x.variance)+'</p>').join('')||'No closed shifts.')
+ })
+ bind('hardware',devices);bind('scanSetup',barcodeDesk);bind('perks',loyalty);if(admin)bind('refundDesk',corrections)
+})
+
+function offlinePlan(c){
+ const state=here()
+ if(!state?.snapshot)throw Error('Open your shift online before trading offline.')
+ const stock=structuredClone(state.snapshot)
+ for(const job of jobs())take(stock,job.basket)
+ const {cuts}=take(stock,c)
+ return saleCost(stock,cuts,products)
+}
+async function syncSales(){
+ if(!onTill()||sample||syncing||!navigator.onLine)return
+ const scope=sessionKey(),pending=jobs()
+ if(!pending.length)return
+ syncing=true
+ try{
+  for(const j of pending){
+   if(!onTill()||sample||scope!==sessionKey())break
+   const key=queuePrefix()+j.r.id
+   try{
+    const existing=(await getDoc(ref('branches',j.r.shop,'sales',j.r.id))).data()
+    if(!onTill()||sample||scope!==sessionKey())break
+    if(existing){
+     if(existing.uid!==actor()||existing.total!==j.r.total||existing.shift!==j.r.shift)throw Error('Receipt conflict')
+    }else{
+     if(j.r.shift!==here()?.s.id)throw Error('Different shift')
+     await window.saveSale({...j.r},j.basket)
+    }
+    localStorage.removeItem(key);await resumeTill()
+   }catch(e){
+    if(localStorage.getItem(key))localStorage.setItem(key,JSON.stringify({...j,error:e.inventory?e.message:'Review stock, period and shift before retrying'}))
+    break
+   }
+  }
+ }finally{syncing=false;refreshTill()}
+}
+async function reconnect(){
+ if(onTill()&&!sample&&navigator.onLine)try{await resumeTill();await syncSales()}catch{refreshTill()}
+}
+window.addEventListener('online',reconnect)
+window.addEventListener('offline',refreshTill)
+setInterval(()=>{if(onTill()&&jobs().length&&!document.hidden)syncSales().catch(()=>{})},60000)
+window.checkTill=localError(async()=>{
+ if(!sample&&!here()&&navigator.onLine)await resumeTill()
+ if(!here()){await window.registerView();return false}
+ if(syncing||(!sample&&navigator.onLine&&jobs().length))throw Error('Sync the pending sales in Register first.')
+ if(!sample&&!navigator.onLine){offlinePlan(cart);return true}
+ return stockCheck()
+})
+window.paymentFields=()=>{
+ const offline=!navigator.onLine&&!sample
+ $('method').insertAdjacentHTML('afterend','<div id=verifyPay></div><label>Optional loyalty card<input id=member maxlength=40 placeholder="Anonymous card ID"></label>'+tool('newCard','Issue new card'))
+ $('newCard').onclick=()=>{$('member').value=uuid().slice(0,18).toUpperCase()}
+ if(offline){
+  $('member').dataset.offline='yes';$('method').disabled=true;$('member').disabled=true;$('newCard').disabled=true
+  $('finish').textContent='Queue provisional cash sale'
+  $('verifyPay').textContent='Offline · Pending stock and period checks on sync. Keep this device and session available.'
+ }
+ const changeMethod=$('method').onchange
+ $('method').onchange=async()=>{
+  changeMethod()
+  const method=$('method').value,box=$('verifyPay')
+  box.innerHTML=''
+  if(!networks.includes(method))return
+  const mtn=method===networks[0],dial=mtn?'*165*3#':'*185#'
+  box.innerHTML='<p id=merchant>Checking merchant…</p><label>Verified network transaction reference<input id=payRef maxlength=40></label><label><input style="width:auto" id=checkedPay type=checkbox> I checked the recipient, amount and reference in the merchant account</label>'
+  const el=$('merchant')
+  let code
+  if(!sample)try{code=(await getDoc(ref('merchants',shop))).data()?.[mtn?'mtn':'airtel']}catch{}
+  el.innerHTML=sample?'Simulation only · Enter a fictional reference.':code?method+' · '+dial+' · Merchant '+safe(code)+' · '+money(total)+'<br>Customer pays on their own phone. Never enter a PIN here.':'Merchant code unavailable. No automatic charge. Only record a payment already verified externally.'
+ }
+}
+window.finishTill=async r=>{
+ const state=here(),scope=sessionKey(),basket={...cart}
+ if(!state)warn('Open the shift before checkout.')
+ r.shift=state.s.id
+ if(networks.includes(r.method)){
+  if(!$('checkedPay')?.checked)warn('Verify the network payment first.')
+  try{r.paymentRef=codeOf($('payRef').value)}catch(e){warn(e.message)}
+
+ }
+ if($('member').value.trim()){
+  try{r.member=codeOf($('member').value)}catch(e){warn(e.message)}
+  if(r.member.length<8)warn('Card IDs need at least eight characters.')
+ }
+ if(!sample&&!navigator.onLine){
+  if(r.method!=='Cash'||r.member||!$('member').dataset.offline)warn('Reopen checkout offline for a cash sale without loyalty.')
+  const value=offlinePlan(basket)
+  r.captured=dayValue(kDay())
+  try{localStorage.setItem(queuePrefix()+r.id,JSON.stringify({time:Date.now(),r,basket}))}catch{warn('Local storage unavailable. Do not accept this payment.')}
+  Object.assign(r,{provisional:true,tax:value.tax,treatment:value.treatment})
+  return
+ }
+ if($('member').dataset.offline||scope!==sessionKey())warn('Connection changed. Reopen checkout.')
+ await window.saveSale(r,basket)
+ if(!sample){
+  state.s=shiftSale(state.s,r)
+  if(state.snapshot)try{take(state.snapshot,basket)}catch{state.snapshot=null}
+ }
+ if(r.member)try{r.points=await claim(r)}catch{r.points='Pending · retry from Loyalty balance'}
+}
+async function claim(r){
+ const card=r.member
+ if(sample){
+  if(!demoClaims.has(r.id)){demoClaims.add(r.id);cards.set(card,(cards.get(card)||0)+1)}
+  return cards.get(card)
+ }
+ const member=ref('members',card),mark=ref('branches',r.shop,'claims',r.id),uid=actor()
+ return runTransaction(db,async tx=>{
+  const prev=(await tx.get(member)).data()
+  if((await tx.get(mark)).exists())return prev.points
+  const next=earn(prev,r.id)
+  tx.set(mark,{card,uid,created:serverTimestamp()})
+  tx.set(member,{...next,b:r.shop,uid,created:serverTimestamp()})
+  return next.points
+ })
+}
+function loyalty(){
+ show(workspace()+' · Loyalty','<p>One stamp per paid receipt across all branches. Ten stamps unlock Gold status. No monetary value. Keep the anonymous card ID private.</p><label>Card ID<input id=cardLookup></label>'+tool('balance','Check stamps')+'<p id=score></p><label>Retry missing stamp · receipt ID<input id=retryId></label>'+tool('claim','Retry stamp at this branch'))
+ bind('balance',async()=>{
+  const card=codeOf($('cardLookup').value)
+  const n=sample?cards.get(card)||0:(await getDoc(ref('members',card))).data()?.points||0
+  $('score').textContent=n+' stamps · '+(n>=10?'Gold':(10-n)+' to Gold')
+ })
+ bind('claim',async()=>{
+  const id=$('retryId').value.trim(),r=sample?sample[shop].sales.find(x=>x.id===id):(await getDoc(ref('branches',shop,'sales',id))).data()
+  if(!r?.member||r.member!==codeOf($('cardLookup').value))throw Error('Card and receipt must match.')
+  $('score').textContent=(await claim(r))+' stamps'
+ })
+}
+
+let practiceMap={}
+function barcodeDesk(){
+ const map=sample?practiceMap:codesMap
+ show('Barcode directory','<p>Keyboard scanner · Scan a code followed by Enter in the till scan box. Internal codes PC001–PC019 always work. Use printed pack codes after manager mapping.</p>'+
+ (admin?'<label>Pack barcode<input id=ean></label><label>Product<select id=bindSku>'+options(products.map((_,i)=>[i,skuName(i)]))+'</select></label>'+tool('mapSku',sample?'Map for demo':'Map across 18 branches'):'')+
+ products.map((_,i)=>'<p><b>PC'+String(i+1).padStart(3,'0')+'</b> · '+safe(skuName(i))+'<br>'+Object.keys(map).filter(k=>map[k]===i).map(safe).join(', ')+'</p>').join(''))
+ if(admin)bind('mapSku',async()=>{
+  const k=codeOf($('ean').value),sku=Number($('bindSku').value)
+  if(/^PC[0-9]{3}$/.test(k))throw Error('Reserved internal code.')
+  if(!confirm(workspace()+' · Link '+k+' to '+skuName(sku)+' for all branches?'))return
+  if(!sample)await setDoc(ref('barcodes',k),{sku})
+  map[k]=sku;barcodeDesk()
+ })
+}
+window.scanProduct=localError(()=>{
+ const input=$('scanBox'),i=skuOf(input.value,sample?practiceMap:codesMap,products)
+ if(cart[i]===99)throw Error('Maximum 99 per product.')
+ input.value='';change(i,1);input.focus()
+})
+function devices(){
+ const size=localStorage.pearlPaper||'80'
+ show('Receipt devices','<label>Receipt paper<select id=paper>'+options([['80','80 mm'],['58','58 mm'],['A4','Standard page']])+'</select></label><p>Choose matching paper in the system print dialog. Enable the printer driver’s drawer kick on print only for attended tills.</p>'+tool('testSlip','Print test slip')+
+ '<hr><b>ESC/POS serial drawer</b><p>Only connect a compatible receipt printer with a drawer on pin 2, serial 9600 baud. A manager must confirm each pulse. Demo never opens hardware.</p>'+tool('pulseDrawer',sample?'Simulate drawer pulse':'Connect printer & open drawer'))
+ $('paper').value=size
+ $('paper').onchange=()=>localStorage.pearlPaper=$('paper').value
+ bind('testSlip',()=>{show('Pearl Chicken','<h3>TEST · '+safe(shop)+'</h3><p>0123456789 · UGX 28,600</p><p>End of test</p>');printSlip()})
+ $('pulseDrawer').disabled=!admin||!here()
+ bind('pulseDrawer',async()=>{
+  if(sample)return alert('Demo · Drawer pulse simulated.')
+  if(!navigator.serial)throw Error('This browser has no Web Serial. Use a compatible printer driver.')
+  if(!confirm('Send one drawer pulse to a compatible ESC/POS printer?'))return
+  const port=await navigator.serial.requestPort()
+  await port.open({baudRate:9600})
+  try{const writer=port.writable.getWriter();try{await writer.write(pulse())}finally{writer.releaseLock()}}finally{await port.close()}
+ })
+}
+window.printSlip=()=>{
+ const width=localStorage.pearlPaper
+ if(width==='A4')return print()
+ const css=document.createElement('style')
+ css.textContent='@media print{@page{margin:0}html,body{margin:0!important;padding:0!important}body>*:not(dialog),dialog button,dialog a,dialog::backdrop{display:none!important}dialog[open]{display:block!important;position:static!important;inset:auto!important;margin:0!important;padding:2mm!important;width:'+(width==='58'?52:74)+'mm!important;max-width:none!important;max-height:none!important;overflow:visible!important;font:11px monospace!important;overflow-wrap:anywhere;color:black!important}dialog h2{font-size:14px!important}}'
+ document.head.append(css);window.addEventListener('afterprint',()=>css.remove(),{once:true});print()
+}
+function corrections(){
+ if(!admin)return
+ show(workspace()+' · Manager approval','<p>Cancel unpaid pickups through Pickup queue → Cancelled. Use a credit note for paid sales. Refund externally from a separate payout fund. No stock is returned automatically.</p><label>Reason<input maxlength=70 id=why></label>'+
+ (total?tool('voidSale','Void unpaid basket · '+money(total)):'')+'<hr><label>Paid receipt ID<input id=refundId></label>'+tool('refundSale','Review full refund')+tool('voidHistory','Void history'))
+ if(total)bind('voidSale',async()=>{
+  const reason=$('why').value.trim()
+  if(reason.length<5)throw Error('Give a reason of five or more characters.')
+  if(!confirm(workspace()+' · Void unpaid '+money(total)+'?'))return
+  const e={reason,items:lines(cart),total,uid:actor(),created:serverTimestamp()}
+  if(sample)(sample[shop].voids??=[]).push(e)
+  else await setDoc(ref('branches',shop,'voids',uuid()),e)
+  cart=carts[1]={};modal.close();render()
+ })
+ bind('voidHistory',async()=>{
+  const rows=sample?sample[shop].voids||[]:(await getDocs(query(coll('voids'),orderBy('created','desc'),limit(30)))).docs.map(x=>x.data())
+  show('Manager voids',rows.map(x=>'<p>'+safe(x.reason)+' · '+money(x.total)+' · '+safe(x.uid)+'</p>').join('')||'No voids.')
+ })
+ bind('refundSale',async()=>{
+  const b=shop,id=$('refundId').value.trim(),memo=$('why').value.trim(),key=sessionKey()
+  if(!id||memo.length<5)throw Error('Enter receipt ID and reason (at least five characters).')
+  const sale=sample?sample[b].sales.find(r=>r.id===id):(await getDoc(ref('branches',b,'sales',id))).data()
+  if(!sale||key!==sessionKey())throw Error('Receipt not found at this branch.')
+  const e={type:'Credit note',id:uuid(),b,date:kDay(),day:dayValue(kDay()),amount:sale.total,account:wallets[sale.method],memo,link:id,ref:id,party:'',vat:sale.tax||0,treatment:sale.treatment||'Review'}
+  post(e);await periodCheck(e.date)
+  if(!confirm(workspace()+' · Approve full credit '+money(e.amount)+' via '+sale.method+' for '+id+'? No funds will move automatically.'))return
+  $('refundSale').disabled=true
+  if(sample){
+   if(simEvents.some(x=>x.type==='Credit note'&&x.b===b&&(x.link===id||x.ref===id)))throw Error('Already credited. Check Documents.')
+   simEvents.push(stamp(e))
+  }else await runTransaction(db,async tx=>{
+   await periodCheck(e.date,tx)
+   const guard=ref('financeControl','paid-'+id)
+   if((await tx.get(guard)).exists())throw Error('Already credited. Check Documents.')
+   tx.set(guard,{value:e.amount,vat:e.vat,id:e.id})
+   tx.set(ref('finance',e.id),{...e,uid:actor(),created:serverTimestamp()})
+  })
+  show('Credit note recorded','<p>'+safe(e.id)+' · '+money(e.amount)+'</p><p>Confirm the external refund once. Check Accounting → Documents.</p>')
+ })
+}
+window.tillPanel=()=>{
+ const s=here()?.s,n=jobs().length
+ $('checkout').textContent=!s?'Open or resume shift':sample?'Simulate payment':navigator.onLine?'Take payment':'Queue cash sale'
+ $('checkout').disabled=s?!total:false
+ $('extra').insertAdjacentHTML('afterbegin',tool('desk',(s?'Shift · '+s.count+' sales':'Register & devices')+(n?' · '+n+' pending':'')))
+ bind('desk',window.registerView)
+}
+
+
+window.reloadTill=reconnect

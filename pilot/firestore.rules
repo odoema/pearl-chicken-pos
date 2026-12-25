@@ -177,13 +177,87 @@ service cloud.firestore {
    let next = getAfter(/databases/$(database)/documents/inventory/$(b)).data;
    return next.lastSale == id && next.updated == request.time && next.ids == request.resource.data.ids;
   }
+  function till(b,u){return /databases/$(database)/documents/branches/$(b)/registers/$(u);}
+  function ticket(b,id){return /databases/$(database)/documents/branches/$(b)/sales/$(id);}
+  function shiftOK(b,d){
+   let next=getAfter(till(b,request.auth.uid)).data;
+   return next.id==d.shift && next.last==d.id && next.updated==request.time;
+  }
+  function tillSale(b,d){
+   let r=getAfter(ticket(b,d.last)).data;
+   let old=resource.data;
+   return d.diff(old).affectedKeys().hasOnly(['count','cash','last','updated']) &&
+    d.count==old.count+1 && d.updated==request.time && r.paidAt==request.time && r.uid==request.auth.uid &&
+    d.cash==old.cash+(r.method=='Cash'?r.total:0) &&
+    (r.method in ['MTN MoMo','Airtel Money']?
+      (r.paymentRef.matches('^[A-Z0-9-]{5,40}$') && paymentOK(b,r)) : !('paymentRef' in r));
+  }
+  function paymentKey(r){return (r.method=='MTN MoMo'?'mtn-':'airtel-')+r.paymentRef;}
+  function paymentOK(b,r){
+   let key=paymentKey(r);
+   let p=getAfter(/databases/$(database)/documents/paymentRefs/$(key)).data;
+   return signed(p) && p.id==r.id && p.b==b;
+  }
+  match /paymentRefs/{key}{
+   allow create: if signed(request.resource.data) && assigned(request.resource.data.b)
+    && key==paymentKey(getAfter(ticket(request.resource.data.b,request.resource.data.id)).data)
+    && getAfter(ticket(request.resource.data.b,request.resource.data.id)).data.paidAt==request.time;
+  }
+  match /branches/{b}/registers/{u}{
+   allow read: if admin() || (assigned(b) && u==request.auth.uid);
+   allow create: if assigned(b) && u==request.auth.uid && request.resource.data.uid==u &&
+    request.resource.data.keys().hasOnly(['id','uid','float','opened','cash','count','last']) &&
+    request.resource.data.opened==request.time && request.resource.data.id.matches('^[a-z0-9-]{36}$') &&
+    request.resource.data.float is int && request.resource.data.float>=0 && request.resource.data.float<=1000000000 &&
+    request.resource.data.count==0 && request.resource.data.cash==0 && request.resource.data.last=='' &&
+    !exists(/databases/$(database)/documents/branches/$(b)/shifts/$(request.resource.data.id));
+   allow update: if assigned(b) && u==request.auth.uid && tillSale(b,request.resource.data);
+   allow delete: if assigned(b) && u==request.auth.uid &&
+    getAfter(/databases/$(database)/documents/branches/$(b)/shifts/$(resource.data.id)).data.closed==request.time;
+  }
+  function closing(b,id,d){
+   let path=till(b,request.auth.uid);
+   let s=get(path).data;
+   return !existsAfter(path) && id==s.id && d.closed==request.time && d.counted is int && d.counted>=0 &&
+    d.variance==d.counted-s.float-s.cash && d.diff(s).affectedKeys().hasOnly(['closed','counted','variance']);
+  }
+  match /branches/{b}/shifts/{id}{
+   allow read: if assigned(b);
+   allow create: if assigned(b) && closing(b,id,request.resource.data);
+  }
+  match /barcodes/{key}{
+   allow read: if verified() && (admin() || exists(/databases/$(database)/documents/staff/$(request.auth.token.email)));
+   allow create,update: if admin() && key.matches('^[A-Z0-9-]{5,40}$') && request.resource.data.sku is int && request.resource.data.sku>=0 && request.resource.data.sku<19;
+  }
+  match /branches/{b}/voids/{id}{
+   allow read: if assigned(b);
+   allow create: if admin() && signed(request.resource.data) && shopOK(b) && request.resource.data.reason.size()>=5 &&
+    request.resource.data.total is int && request.resource.data.total>0 && request.resource.data.items is list;
+  }
+  function stampOK(d,card){
+   let r=get(ticket(d.b,d.last)).data;
+   let old=request.method=='create'?0:resource.data.points;
+   let claim=getAfter(/databases/$(database)/documents/branches/$(d.b)/claims/$(d.last)).data;
+   return assigned(d.b) && signed(d) && r.member==card && claim.card==card && signed(claim) && d.points==old+1;
+  }
+  match /branches/{b}/claims/{id}{
+   allow create: if assigned(b) && signed(request.resource.data) &&
+    getAfter(/databases/$(database)/documents/members/$(request.resource.data.card)).data.last==id &&
+    getAfter(/databases/$(database)/documents/members/$(request.resource.data.card)).data.b==b &&
+    getAfter(/databases/$(database)/documents/members/$(request.resource.data.card)).data.created==request.time;
+   allow get: if assigned(b);
+  }
+  match /members/{card}{
+   allow get: if admin() || (verified() && exists(/databases/$(database)/documents/staff/$(request.auth.token.email)));
+   allow create,update: if card.matches('^[A-Z0-9-]{8,40}$') && stampOK(request.resource.data,card);
+  }
   match /branches/{b}/sales/{id} {
    allow read: if assigned(b);
-   allow create: if assigned(b) && request.resource.data.keys().hasOnly(['uid','total','paidAt','method','items','change','date','shop','id','ids','cuts','batches','cost','tax','treatment'])
+   allow create: if assigned(b) && request.resource.data.keys().hasOnly(['uid','total','paidAt','method','items','change','date','shop','id','ids','cuts','batches','cost','tax','treatment','shift','paymentRef','member','captured'])
     && request.resource.data.cost is int && request.resource.data.cost > 0
     && request.resource.data.tax is int && request.resource.data.tax >= 0 && request.resource.data.tax <= request.resource.data.total
     && request.resource.data.treatment is string
-    && linkedStock(b,id) && unlocked(today()) && sumOK(b,id,request.resource.data)
+    && shiftOK(b,request.resource.data) && (!("member" in request.resource.data) || request.resource.data.member.matches("^[A-Z0-9-]{8,40}$")) && linkedStock(b,id) && (!("captured" in request.resource.data) || unlocked(timestamp.value(request.resource.data.captured).date())) && unlocked(today()) && sumOK(b,id,request.resource.data)
     && request.resource.data.uid == request.auth.uid && request.resource.data.shop == b && request.resource.data.id == id
     && request.resource.data.total is int && request.resource.data.total > 0 && request.resource.data.change is int && request.resource.data.change>=0
     && request.resource.data.items is list && request.resource.data.items.size()>0 && request.resource.data.items.size()<=19
@@ -194,8 +268,10 @@ service cloud.firestore {
    allow create: if assigned(b) && request.resource.data.keys().hasOnly(['items','total','created','status','uid'])
     && request.resource.data.uid == request.auth.uid && request.resource.data.created == request.time && request.resource.data.items is list && request.resource.data.items.size()>0 && request.resource.data.items.size()<=19
     && request.resource.data.total is int && request.resource.data.total > 0 && request.resource.data.status == 'Received';
-   allow update: if assigned(b) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
-    && request.resource.data.status in ['Preparing','Ready','Collected','Cancelled'];
+   allow update: if assigned(b) && resource.data.status in ['Received','Preparing','Ready'] &&
+    ((request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']) && request.resource.data.status in ['Preparing','Ready','Collected'])
+    || (admin() && request.resource.data.status=='Cancelled' && request.resource.data.reason.size()>=5 && request.resource.data.approvedBy==request.auth.uid &&
+    request.resource.data.cancelled==request.time && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','reason','approvedBy','cancelled'])));
   }
  }
 }

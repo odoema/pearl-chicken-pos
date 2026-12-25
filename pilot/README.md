@@ -84,3 +84,4 @@ Product and stock selections match whole receipts containing an eligible item. P
 
 Run `node analytics-test.mjs` in this directory to check date boundaries, branch comparison, product and inventory filters, empty periods and balanced gross sales entries.
 
+See [Register setup and checkout](REGISTER.md) before using the new till. All tills must reload and open a shift before taking payments.
