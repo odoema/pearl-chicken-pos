@@ -28,6 +28,10 @@ $('mode').onclick=run(async()=>{
   catch(e){if(e.code!=='permission-denied')throw e;admin=false}
   if(!admin){
    const b=(await getDoc(ref('staff',user.email))).data()?.branch
+   if(b&&!Object.hasOwn(shops,b)){
+    const site=await getDoc(ref('retailSites',b))
+    if(site.exists()){enableSite(b,site.data().enabled);restoreBranch()}
+   }
    if(!Object.hasOwn(shops,b)){leave();return alert('No branch assigned. Ask the administrator to add your Google email.')}
    shop=branch.value=b;branch.disabled=true
   }
@@ -93,23 +97,38 @@ $('mode').disabled=false
 let sample=null,liveData=null
 const board=document.createElement('div')
 board.id='board'
+const titleShop=document.title
+const brand=document.querySelector('nav strong')
+const syncBrand=()=>{
+ const mgmt=!board.hidden
+ brand.textContent=mgmt?'Retail Intelligence':'Pearl Chicken'
+ document.title=mgmt?'Biyinzika Retail Intelligence':titleShop
+}
+new MutationObserver(syncBrand).observe(board,{attributes:true,attributeFilter:['hidden']})
 board.hidden=true
  document.body.append(board)
 const sumRows=rows=>rows.reduce((a,x)=>a+x.total,0)
 const kDay=(i=0)=>new Date(Date.now()-86400000*i).toLocaleDateString('sv-SE',{timeZone:'Africa/Kampala'})
 const emptyBoard=()=>{board.replaceChildren();board.hidden=true;restoreBranch();document.querySelector('main').hidden=false;branch.disabled=pos&&!admin}
 window.inDemo=()=>!!sample
-window.clearBoard=()=>{forgetBooks();disposeAnalytics();sample=null;stockDemo=null;liveData=null;emptyBoard()}
+window.clearBoard=()=>{resetSites();forgetBooks();disposeAnalytics();sample=null;stockDemo=null;liveData=null;emptyBoard()}
 window.flipDemo=run(async()=>{
  if(!admin||!pos)return
  if(total&&!confirm('Clear the current basket and change workspaces?'))return
- forgetRegisters();if(sample){forgetBooks();sample=null;stockDemo=null;liveData=null}
+ forgetRegisters();if(sample){
+ const old=sample
+ const sites=await getDocs(collection(db,'retailSites'))
+ if(!admin||!pos||sample!==old)return
+ forgetBooks();sample=null;stockDemo=null;liveData=null;resetSites()
+ sites.docs.forEach(x=>enableSite(x.id,x.data().enabled));restoreBranch()
+ }
  else{
  board.inert=true
  let snapshots
  try{snapshots=await getDocs(collection(db,'managementDemo'))}finally{board.inert=false}
  if(!admin||!pos)return
  if(snapshots.size!==18)return alert('Demo snapshots incomplete.')
+ resetSites()
  sample=Object.fromEntries(snapshots.docs.map(d=>[d.id,JSON.parse(d.data().payload)]))
  stockDemo=seedInventory(Object.fromEntries(Object.keys(shops).map(b=>[b,sample[b]])),products,kDay)
  for(const v of Object.values(sample))for(const r of v.sales){
@@ -117,6 +136,16 @@ window.flipDemo=run(async()=>{
  r.date='DEMO · '+t.toLocaleString('en-GB',{timeZone:'Africa/Kampala'});r.paidAt={toDate:()=>t}
  }
  forgetBooks();simEvents=demoBooks(sample,stockDemo,products,kDay)
+ // Give historical simulation receipts illustrative lot links without changing stock.
+ for(const b of keys){
+  const lots=Object.values(stockDemo[b].lots)
+  for(const r of sample[b].sales)if(!r.batches?.length){
+   r.batches=itemsOf(r,products).flatMap(({i,q})=>{
+    const lot=lots.find(x=>x.sku===i&&x.expiry>=kDay(r.day))
+    return lot?[lot.code+' × '+q]:[]
+   })
+  }
+ }
  }
  disposeAnalytics();cart=carts[1]={};render();await dashboard();scrollTo(0,0)
 })
@@ -286,11 +315,26 @@ function donut(rows,total){
  })
  return '<div class=split><div class=ring style="background:'+(total?'conic-gradient('+segments.join(',')+')':'#e6eaf4')+'"><div class=ringText>'+rows.length.toLocaleString('en-US')+' sales</div></div><div class=legend>'+legend.join('')+'</div></div>'
 }
-import {methods,sum,average,eat,nextDate,calculate,journal} from './analytics.mjs'
+import {methods,sum,average,eat,nextDate,calculate,journal,itemsOf} from './analytics.mjs'
 let state,source,stocks,requestId=0
-const keys=Object.keys(shops)
+const baseSites=Object.keys(shops),keys=baseSites.slice(),suspended=new Set()
+function resetSites(){
+ for(const name of keys)if(!baseSites.includes(name))delete shops[name]
+ keys.splice(0,keys.length,...baseSites);suspended.clear()
+ if(!Object.hasOwn(shops,shop))shop='Mukono'
+ restoreBranch()
+}
+function enableSite(name,enabled){
+ if(!/^[A-Za-z0-9][A-Za-z0-9 .-]{1,39}$/.test(name)||name in Object.prototype)throw Error('Invalid site name.')
+ if(!keys.includes(name)){
+  keys.push(name);shops[name]=0
+  if(sample){sample[name]={sales:[],orders:[]};stockDemo[name]=blank()}
+  liveData=null
+ }
+ if(enabled)suspended.delete(name);else suspended.add(name)
+}
 const resetFilters=()=>({from:kDay(6),to:kDay(),base:kDay(6),today:kDay(),branch:'',other:'',method:'',product:'',stock:'',day:'',minimum:0,multi:false,pending:false})
-function disposeAnalytics(){requestId++;source=null;stocks=null;state=null}
+function disposeAnalytics(){requestId++;opInventory=null;source=null;stocks=null;state=null}
 const area=(title,sub,body)=>'<article><h2>'+title+'</h2><small>'+sub+'</small>'+body+'</article>'
 const workspace=()=>sample?'DEMO':'LIVE'
 function csvFile(name,rows,range=state){
@@ -321,9 +365,56 @@ window.dashboard=run(async(refresh=false)=>{
  const map=await stockMap(keys)
  if(token!==requestId||!pos||!admin||board.hidden)return
  source=sample||liveData.data
+ opInventory=map
  stocks=Object.fromEntries(keys.map(b=>[b,rowsOf(map,[b])]))
  paint()
 })
+import {operations,seedOps} from './operations.mjs'
+const simulations=new WeakMap()
+let opInventory=null
+async function openOperations(){
+ if(!admin||!pos||!source||!opInventory||board.hidden)return
+ const snapshot=sample,session=auth.currentUser,version=++requestId
+ const valid=()=>admin&&pos&&!board.hidden&&auth.currentUser===session&&sample===snapshot&&version===requestId
+ const opened=kDay()
+ const target=snapshot?null:ref('retailIntelligence','operations')
+ let rev=0,records
+ if(snapshot){
+  if(!simulations.has(snapshot))simulations.set(snapshot,seedOps(keys,source,opInventory,kDay()))
+  records=simulations.get(snapshot)
+ }else{
+  const last=(await getDoc(target)).data()
+  if(!valid())return
+  rev=last?.rev||0
+  records=last?JSON.parse(last.payload):[]
+ }
+ if(!valid())return
+ const save=async (next,site)=>{
+  if(!valid()||!board.querySelector('#ops'))throw Error('Reopen Operations.')
+  if(opened!==kDay())throw Error('The business date changed. Refresh the dashboard.')
+  if(snapshot){simulations.set(snapshot,next);if(site)enableSite(site.name,site.enabled);return}
+  const payload=JSON.stringify(next)
+  if(new TextEncoder().encode(payload).length>480000)throw Error('Pilot capacity reached. Export operations and arrange archival before adding more records.')
+  await runTransaction(db,async tx=>{
+   const last=(await tx.get(target)).data()
+   if(!valid()||(last?.rev||0)!==rev)throw Error('The workspace changed. Return to Sales and reopen Operations before retrying.')
+   if(site)tx.set(ref('retailSites',site.name),{enabled:site.enabled})
+   tx.set(target,{rev:rev+1,payload,actor:session.uid,updated:serverTimestamp()})
+  })
+  rev++
+  if(site)enableSite(site.name,site.enabled)
+ }
+ branch.disabled=true
+ operations({root:board,names:keys.slice(),suspended,products,source,map:opInventory,from:state.from,to:state.to,today:kDay(),demo:!!snapshot,mode:workspace(),branch:state.branch,records,valid,save,show,coa,
+  exportFile:(name,rows)=>csvFile(name,rows,{from:state.from,to:state.to}),
+  journal:r=>post(saleEvent(r)),stock:async (name,r)=>{
+   await stockEdit(name,r.sku)
+   if(valid()&&$('batchCode')){$('batchCode').value=r.lot;$('units').value=r.accepted;$('bill').value=r.ref}
+  },
+  back:()=>{branch.disabled=false;dashboard()},
+  books:(name,pnl)=>{requestId++;branch.disabled=false;state.branch=name;state.other='';bookUI={branch:name,from:state.from,to:state.to,tab:pnl?'Income statement':'Overview',a:1000,q:'',page:0};run(loadBooks)()}
+ })
+}
 function paint(){
  if(!admin||!pos||!source)return
  const f=state,model=calculate(source,stocks,products,f)
@@ -355,9 +446,9 @@ function paint(){
  return '<span style="background:rgba('+['42,103,205','255,186,38','222,25,63'][i]+','+(n?0.09+0.36*Math.min(1,n/[650,100,5][i]):0.03)+')">'+n+'</span>'
  }).join('')+'</button>').join('')
  const productBars=units.map((n,i)=>[i,n]).filter(x=>x[1]).sort((a,b)=>b[1]-a[1]).map(([i,n])=>'<button class="sku '+(f.product===String(i)?'picked':'')+'" data-product="'+i+'"><div class=row>'+safe(skuName(i))+'<b class=push>'+n+'</b></div><div class=meter><i style="width:'+100*n/Math.max(...units,1)+'%"></i></div></button>').join('')
- board.innerHTML=`<div class="row tools"><h1>Sales overview</h1><button class=push id=toggleSpace>${sample?'Switch to live':'Open demo'}</button><button class=dark id=toTill>Open ${f.branch||shop} till →</button></div>
+ board.innerHTML=`<div class="row tools"><h1>Sales overview</h1><button class=dark id=opsLaunch>Retail operations</button><button class=push id=toggleSpace>${sample?'Switch to live':'Open demo'}</button><button class=dark id=toTill>Open ${f.branch||shop} till →</button></div>
  <div class="row tools"><b class=label>${workspace()} · ${sample?'Simulated figures':'Recorded sales'}</b><button id=reset>Reset filters</button><button id=refresh>Refresh</button><button id=export>Export CSV</button><button id=docs>Receipts & journal</button><button class=dark id=books>Accounting</button></div>
- <div class=filters>${select('scope','Branch',[['','All 18 branches'],...keys.map(b=>[b,b])])}${select('compare','Compare with',[['','Select second branch'],...keys.filter(b=>b!==f.branch).map(b=>[b,b])])}<label>From · EAT<input id=from type=date value="${f.from}" max="${kDay()}"></label><label>Through · EAT<input id=to type=date value="${f.to}" max="${kDay()}"></label><button id=apply class=dark>Apply dates</button><button id=today>Today</button><button id=week>Last 7 days</button></div>
+ <div class=filters>${select('scope','Branch',[['','All '+keys.length+' branches'],...keys.map(b=>[b,b])])}${select('compare','Compare with',[['','Select second branch'],...keys.filter(b=>b!==f.branch).map(b=>[b,b])])}<label>From · EAT<input id=from type=date value="${f.from}" max="${kDay()}"></label><label>Through · EAT<input id=to type=date value="${f.to}" max="${kDay()}"></label><button id=apply class=dark>Apply dates</button><button id=today>Today</button><button id=week>Last 7 days</button></div>
  <div class=chips>${chips||'<small>Select a chart, card or branch to filter. Select again to clear.</small>'}</div>
  ${sample?'<small>Sample dates · '+kDay(6)+' to '+kDay()+'</small>':''}
  <div class=metrics>${metric('top','Sales · UGX',amount.toLocaleString('en-US'),'Focus leading branch',!!f.branch&&!f.other)}${metric('multi','Receipts',rows.length.toLocaleString('en-US'),'Multi-unit baskets',f.multi)}${metric('minimum','Average basket',money(avg),'At or above average',!!f.minimum)}${metric('pending','Open pickups',names.reduce((n,b)=>n+pending(b),0),'Branches with pickups',f.pending)}</div>
@@ -367,6 +458,7 @@ function paint(){
  <div class=panels><div>${area('Products in matching baskets','Units sold · Select a product','<div class=productList>'+ (productBars||'No matching sales')+'</div>')}${area('Stock by branch','Current packs · Select a row','<div class=heatLine><b>Branch</b><b>Available</b><b>Due soon</b><b>Expired</b></div>'+stockHeat)}</div>
  ${area('Branch ranking','All branches · Other filters applied',rank.map(([b,n],i)=>'<button data-branch="'+b+'" class="ranking '+([f.branch,f.other].includes(b)?'chosen':'')+'"><div class=row>'+(i+1)+'. '+b+'<b class=push>'+money(n)+'</b></div><div class=meter><i style="width:'+100*n/Math.max(1,rank[0][1])+'%"></i></div></button>').join(''))}</div>`
  const choose=b=>{f.branch=f.branch===b&&!f.other?'':b;f.other='';paint()}
+ $('opsLaunch').onclick=run(openOperations)
  branchHeader(f.branch);$('scope').value=f.branch;$('compare').value=f.other
  $('scope').onchange=e=>{f.other='';set('branch',e.target.value)}
  $('compare').onchange=e=>{const b=e.target.value;if(!f.branch&&b)f.branch=shop!==b?shop:keys.find(x=>x!==b);set('other',b)}
@@ -570,10 +662,10 @@ function renderBooks(){
  }
  const start=paginate?u.page*40:0,visible=paginate?allRows.slice(start,start+40):allRows
  board.innerHTML=`<div class="row tools"><h1>Accounting</h1><b class=label>${workspace()} · UGX</b><button class=push id=backSales>Sales dashboard</button><button id=refreshBooks>Refresh</button><button class=dark id=postBook>New entry</button></div>
- <div class=filters><label>Branch<select id=bookBranch>${options([['','All 18 branches'],...keys.map(b=>[b,b])])}</select></label><label>From<input type=date id=startBooks value="${u.from}"></label><label>Through<input type=date id=endBooks value="${u.to}" max="${kDay()}"></label><button id=datesBook>Apply dates</button><button id=buy>Receive stock</button></div>
+ <div class=filters><label>Branch<select id=bookBranch>${options([['','All '+keys.length+' branches'],...keys.map(b=>[b,b])])}</select></label><label>From<input type=date id=startBooks value="${u.from}"></label><label>Through<input type=date id=endBooks value="${u.to}" max="${kDay()}"></label><button id=datesBook>Apply dates</button><button id=buy>Receive stock</button></div>
  <p id=lockState>All branches · ${closed?'Locked through '+safe(closed)+' inclusive':'No closed period'}</p><div class=bookTabs>${tabs()}</div>
  <section class=bookPaper><div class="row tools"><h2>${heading}</h2><button class=push id=csvBook>Export CSV</button><button id=printBook>Print / PDF</button></div>
- <small>Pearl Chicken · ${workspace()} · ${u.branch||'All branches'} · ${u.from} to ${u.to} · UGX</small>${top}<p>${safe(note)}</p>
+ <small>Biyinzika Retail Intelligence · ${workspace()} · ${u.branch||'All branches'} · ${u.from} to ${u.to} · UGX</small>${top}<p>${safe(note)}</p>
  <div class="row tools">${actions}</div><div id=bookTable>${table(headers,visible)}</div>
  ${paginate?'<div class="row tools"><button id=prev>Previous</button><span>'+Math.min(start+1,allRows.length)+'–'+Math.min(start+40,allRows.length)+' of '+allRows.length+'</span><button id=next>Next</button></div>':''}
  <small>${sample?'Illustrative costs and exempt sales assumed for this demo. ':''}Management records · No fiscal submission · Use the full branch ledger for reporting, independent of sales chart filters.</small></section>`
@@ -711,7 +803,7 @@ async function periodCheck(date,tx){
 }
 const actor=()=>auth.currentUser?.uid||'demo'
 function branchHeader(value){
- branch.innerHTML=options([['','All 18 branches'],...keys.map(x=>[x,x])])
+ branch.innerHTML=options([['','All '+keys.length+' branches'],...keys.map(x=>[x,x])])
  branch.disabled=false;branch.value=value;branch.title='Select branch'
 }
 const normalChange=branch.onchange
@@ -728,7 +820,7 @@ async function adjustPeriod(){
  const next=$('closeDate').value,why=$('reason').value,old=closed
  let change
  try{change=periodChange(old,next,why,kDay())}catch(e){return alert(e.message)}
- if(!confirm(workspace()+' · '+change.type+' across all 18 branches. New locked-through date: '+(next||'none')+'. '+why))return
+ if(!confirm(workspace()+' · '+change.type+' across all '+keys.length+' branches. New locked-through date: '+(next||'none')+'. '+why))return
  const id=crypto.randomUUID()
  const record={...change,id,uid:actor()}
  if(sample){periodLog.unshift({...record,at:new Date().toISOString()});closed=next}
@@ -869,6 +961,7 @@ window.addEventListener('online',reconnect)
 window.addEventListener('offline',refreshTill)
 setInterval(()=>{if(onTill()&&jobs().length&&!document.hidden)syncSales().catch(()=>{})},60000)
 window.checkTill=localError(async()=>{
+ if(suspended.has(shop))throw Error('Sales suspended at this location.')
  if(!sample&&!here()&&navigator.onLine)await resumeTill()
  if(!here()){await window.registerView();return false}
  if(syncing||(!sample&&navigator.onLine&&jobs().length))throw Error('Sync the pending sales in Register first.')

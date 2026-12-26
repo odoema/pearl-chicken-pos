@@ -49,6 +49,21 @@ export async function exercise({a,names,read,stock,src,app,receiveLot,port,proje
  }
  assert.equal((await read(a.ref('members','CARD-99001'))).points,2)
  await press('desk');$('drawerCash').value='0';await press('toggleTill')
+ await w.dashboard()
+ await press('opsLaunch')
+ $('ops').querySelector('[data-op=t1]').click()
+ const opButton=label=>[...$('ops').querySelectorAll('button')].find(x=>x.textContent===label).click()
+ opButton('Set daily target')
+ $('opsForm').elements.namedItem('value').value='2345000'
+ $('opsForm').requestSubmit()
+ for(let i=0;i<100&&$('board').inert;i++)await new Promise(resolve=>setTimeout(resolve,40))
+ assert.deepEqual(alerts,[])
+ const record=await read(a.ref('retailIntelligence','operations'))
+ assert.equal(JSON.parse(record.payload)[0].value,2345000)
+ await w.dashboard();await press('opsLaunch')
+ $('ops').querySelector('[data-op=t1]').click()
+ assert.match($('ops').textContent,/2,345,000/)
+ console.log('PASS UI operation persisted across reopening')
  console.log('PASS UI mobile reference verification and two stamps')
  console.log('PASS UI open, scan, offline cash, reconnect twice, online receipt, refund, shift close')
  }finally{dom.window.close()}

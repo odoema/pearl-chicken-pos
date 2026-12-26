@@ -8,6 +8,25 @@ service cloud.firestore {
   function assigned(b) {
    return shopOK(b) && (admin() || (verified() && get(/databases/$(database)/documents/staff/$(request.auth.token.email)).data.branch == b));
   }
+  match /retailSites/{name} {
+   allow get: if admin() || (verified() && get(/databases/$(database)/documents/staff/$(request.auth.token.email)).data.branch==name);
+   allow list: if admin();
+   allow create, update: if admin() && name.matches('[A-Za-z0-9][A-Za-z0-9 .-]{1,39}') && request.resource.data.keys().hasOnly(['enabled']) && request.resource.data.enabled is bool;
+  }
+  function selling(b){
+   let path=/databases/$(database)/documents/retailSites/$(b);
+   return !exists(path) || get(path).data.enabled;
+  }
+  match /retailIntelligence/operations {
+   function validOps(){
+    let v=request.resource.data;
+    return v.keys().hasOnly(['actor','updated','payload','rev']) && v.actor==request.auth.uid
+     && v.updated==request.time && v.rev is int && v.payload is string && v.payload.size()<=480000;
+   }
+   allow get: if admin();
+   allow create: if admin() && validOps() && request.resource.data.rev==1;
+   allow update: if admin() && validOps() && request.resource.data.rev==resource.data.rev+1;
+  }
   match /staff/{email} {
    allow get: if admin() || (verified() && email == request.auth.token.email);
    allow list, delete: if admin();
@@ -21,7 +40,7 @@ service cloud.firestore {
    let path=/databases/$(database)/documents/control/period;
    return t<=today() && (!exists(path)||get(path).data.until<t.toMillis());
   }
-  function shopOK(b){return b in ['Bugolobi','Bukoto','Entebbe','Gayaza','Kabalagala','Kansanga','Kawempe','Kireka','Kisaasi','Luzira','Mukono','Nakulabye','Nansana','Ntinda','Old Kampala','Wandegeya','Nateete','Kyaliwajala'];}
+  function shopOK(b){return b in ['Bugolobi','Bukoto','Entebbe','Gayaza','Kabalagala','Kansanga','Kawempe','Kireka','Kisaasi','Luzira','Mukono','Nakulabye','Nansana','Ntinda','Old Kampala','Wandegeya','Nateete','Kyaliwajala'] || exists(/databases/$(database)/documents/retailSites/$(b));}
   function signed(d){return d.uid==request.auth.uid && d.created==request.time;}
   function lockOK(d){
    let old=request.method=='create'?0:resource.data.until;
@@ -253,7 +272,7 @@ service cloud.firestore {
   }
   match /branches/{b}/sales/{id} {
    allow read: if assigned(b);
-   allow create: if assigned(b) && request.resource.data.keys().hasOnly(['uid','total','paidAt','method','items','change','date','shop','id','ids','cuts','batches','cost','tax','treatment','shift','paymentRef','member','captured'])
+   allow create: if assigned(b) && selling(b) && request.resource.data.keys().hasOnly(['uid','total','paidAt','method','items','change','date','shop','id','ids','cuts','batches','cost','tax','treatment','shift','paymentRef','member','captured'])
     && request.resource.data.cost is int && request.resource.data.cost > 0
     && request.resource.data.tax is int && request.resource.data.tax >= 0 && request.resource.data.tax <= request.resource.data.total
     && request.resource.data.treatment is string

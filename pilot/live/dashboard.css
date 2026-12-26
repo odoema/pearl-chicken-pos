@@ -101,3 +101,31 @@ body:has(#board:not([hidden])) #branch{display:block;max-width:min(220px,95%);co
     flex-basis:100%;
   }
 }
+
+/* Biyinzika Retail Intelligence */
+body:has(#board:not([hidden])) nav strong{display:block;line-height:1.12;max-width:18ch}
+body:has(#ops) nav #branch{display:none}
+#ops .opTabs,#ops .opRanks{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:9px;margin:16px 0 24px}
+#ops .opTabs button{padding:12px 9px;font-weight:600}
+#ops .opTabs .active{box-shadow:inset 0 -4px #ffcd38}
+#ops .opRanks{grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr))}
+#ops .opRanks>*{text-align:left;padding:16px;border:1px solid #e0e4f0;border-radius:14px}
+#ops .opRanks b,#ops .opRanks span,#ops .opRanks meter{display:block;width:100%;margin-bottom:8px}
+#ops .opRanks span{font-size:1.3rem}
+#ops meter{accent-color:#213a90}
+#ops .opLine{padding:12px 0;border-bottom:1px solid #dee4f1}
+#ops .opLine p,#ops .opRanks p{color:#202e56;font-weight:600}
+#ops button,#ops input,#ops select{min-height:44px;max-width:100%;margin:3px 3px 3px 0}
+#ops .opTabs button{margin:0}
+#ops .bookPaper>button,#ops .opLine button,#ops .opRanks div button{background:#172654;color:white}
+#ops .bookPaper h2{margin-block:18px 12px}
+#ops .metrics article{cursor:default}
+#opsError{color:#b31635}
+#ops .row label{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+#opsForm label{display:block}
+@media(max-width:600px){
+ #ops .opTabs{grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr));gap:6px}
+ #ops .bookPaper{padding:12px}
+ #ops .row label,#ops select,#traceInput{width:100%}
+ #ops .opTabs button{font-size:14px}
+}
