@@ -1,16 +1,30 @@
-# Pearl Chicken POS
+# Biyinzika Retail Intelligence
 
-An installable ordering and branch sales pilot for Uganda. The catalogue contains 19 items priced in UGX and a selector for 18 Pearl Chicken shops. The management figures are synthetic. This is an independent proposal awaiting company approval.
+Biyinzika Retail Intelligence is an independent management pilot for Pearl Chicken. The public shop and branch tills retain the Pearl Chicken brand. The management dashboard starts with 18 simulated locations and 19 product variants. Those locations are a demonstration scope, not a verified count of active outlets.
 
-[Firebase pilot](https://pearl-chicken-odoema.web.app/) · [Public sandbox](https://odoema.github.io/pearl-chicken-pos/) · [Branch directory](https://pearlchicken.com/our-shops/)
+[Open the Firebase pilot](https://pearl-chicken-odoema.web.app/?pilot=19) · [Public ordering sandbox](https://odoema.github.io/pearl-chicken-pos/) · [Operations guide](pilot/OPERATIONS.md) · [Register guide](pilot/REGISTER.md)
 
-## Five-minute management walkthrough
+## Management demonstration
 
-1. Open the Firebase pilot, choose **Staff · Google** and sign in using the designated administrator account. The administrator starts with the yellow **DEMO** label. The public sandbox has no cloud sign-in.
-2. Choose **Today** or **Last 7 days**, or set a custom date range. Choose two branches for a side-by-side comparison. The deterministic initial data has 863 receipts and UGX 30,680,200 on the final day. The full sample has 5,262 sales plus 111 pickup tickets. Dates roll with the presentation day in Uganda.
-3. Select a branch in the ranking. Check payment mix and units sold, then export the filtered branch summary. The ranking stays national for comparison.
-4. Open the branch till. Add products, simulate payment, enter cash received and open the printable receipt. Under **Daily close & receipts**, compare counted cash excluding float with expected cash. Open **Pickup queue** to move a sample ticket from received to ready.
-5. Return to **Sales dashboard**. Switching to live discards the rehearsal changes. Sign out after presenting. On small screens the basket button opens till tools.
+1. Choose **Staff · Google** with an authorised administrator account. Confirm the yellow **DEMO** indicator. Public Pages has no cloud sign-in. Sign out to discard simulated changes.
+2. In **Sales overview**, select **Last 7 days**, compare Mukono with Bukoto and review sales, payment mix, stock and expiry. The initial seven-day sample has 5,262 receipts. Dates roll with East Africa Time.
+3. In the Mukono till, open a shift with UGX 10,000. Scan PC001 twice, simulate UGX 30,000 cash against UGX 28,600 and check UGX 1,400 change. With no other cash movements, the closing count including float is UGX 38,600.
+4. Return to **Sales dashboard** and open **Retail operations**. Follow a deposit from submission to manual verification. In **Demand & dispatch**, request 20 packs, allocate 18 and accept 17. Show the delivery exception before reviewing the stock receipt.
+5. In **Accounting**, trace the journal and branch result. In **Data exchange**, review CSV exports with Finance. Never post simulated records to a production system.
+
+## Operations directory
+
+| Area | What to explore |
+| --- | --- |
+| Performance | Gross contribution, daily targets and deposit differences |
+| Supply and quality | Demand forecasts, replenishment, dispatch, temperature logs, weight differences and batch recalls |
+| Customers | Rider collections, wholesale credit limits, outstanding invoices and complaints |
+| Administration | Location profiles, separate till activation and suspension, and agricultural bookings |
+| Data exchange | Power BI sales and stock CSVs, operations history and mapped Business Central journal staging |
+
+## Proposed 30-day evaluation
+
+Use two representative shops and one dispatch contact. In days 1–7, agree controls and baseline close times. In days 8–21, replay approved redacted cases alongside existing records. In days 22–30, Finance reconciles the sample and management decides whether to stop, revise or extend. Keep the existing ledger authoritative. The [operations guide](pilot/OPERATIONS.md) explains demo data, limitations and regression tests.
 
 ## What each workspace does
 
@@ -21,7 +35,11 @@ An installable ordering and branch sales pilot for Uganda. The catalogue contain
 | Administrator demo | Read-only Firestore snapshots and temporary in-memory edits | Administrator only |
 | Live staff till | Firestore sales and pickup tickets | Assigned Google account or administrator |
 
-Live sales are append-only through the client. Opening the dashboard in live mode reads up to seven days of sales and the current open queue. Refresh for changes. Live receipts and operational writes require connectivity. The staff queue shows the latest 50 tickets. A pickup status change does not create a sale. SMS requests must be entered by staff.
+Live sales are append-only through the client. Opening the dashboard in live mode reads the selected sales period and the current open queue. Refresh for changes. Confirmed receipts and operational writes require connectivity. An already open shift can queue provisional offline cash receipts. Reconnect on the same device and clear all pending sales before closing. The staff queue shows the latest 50 tickets. A pickup status change does not create a sale. SMS requests must be entered by staff.
+
+## Operational limits
+
+Only administrators can save the shared operations register. It has a 480,000-byte application limit. Export and plan archival before reaching that limit. A logged recall does not prevent sales automatically. Staff must quarantine affected stock. Microsoft integrations are file-based and mobile payment verification is manual. Monitor Firebase quotas before expanding.
 
 ## Accounting
 
@@ -46,5 +64,3 @@ See [the Firebase setup guide](pilot/README.md) for configuration, data paths, c
 ## Before using real transactions
 
 Confirm all prices, weights, branch contacts and merchant codes with management. Spring Bag, Spring Plate, Standard Bag, Muchomo Bag and Soup Pack are estimates. Photos are illustrative. Branding belongs to its respective owners. Validate the reconciliation workflow, independent price checks, staff permissions, privacy, backups and local accounting requirements before commercial rollout. No ERP or payment provider integration is implied.
-
-
