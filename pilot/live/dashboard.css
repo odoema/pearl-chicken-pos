@@ -24,3 +24,80 @@ body:has(#board:not([hidden])) #branch{display:block;max-width:min(220px,95%);co
 #branch option,.filters select option,dialog select option{color:#141c51;background:white}
 #lockState{border-left:4px solid #ffbf24;padding:10px;background:#fff6dc}
 @media(max-width:600px){body:has(#board:not([hidden])) #branch{order:5;width:100%;max-width:100%;margin:0 0 5px}nav{height:auto;flex-wrap:wrap}.filters select{width:100%;min-height:44px}}
+
+/* Keep data controls readable as the available width or text size changes. */
+@media screen {
+  #board .metrics {
+    grid-template-columns:repeat(auto-fit,minmax(min(100%,max(10.5rem,calc(25% - 12px))),1fr));
+  }
+  #board .metrics > *, .versus button, .bookPaper, .chartPair > *, .panels > * {
+    min-inline-size:0;
+    overflow-wrap:anywhere;
+  }
+  #board .metrics strong, .kpi > *, .stockCard > *, .legend strong {max-inline-size:100%}
+  #board .filters label {flex:1 1 12rem}
+  .filters input,.filters select,dialog input,dialog select {min-height:44px;line-height:1.4}
+  .filters input[type=date],dialog input[type=date]{box-sizing:border-box;min-width:0;width:100%}
+  .versus {grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr))}
+  .versus button div {grid-template-columns:minmax(0,1fr)}
+  .bookTabs {flex-wrap:wrap;overflow:visible}
+  .bookTabs button {flex:1 1 auto;white-space:normal;min-height:44px;max-width:100%}
+  .tableWrap,.timeline {overscroll-behavior-inline:contain;scrollbar-gutter:stable}
+  .tableWrap table {width:max-content;min-width:100%}
+  .tableWrap th,.tableWrap td {white-space:nowrap;overflow-wrap:normal}
+  .tableWrap td:first-child {max-width:26rem;white-space:normal;overflow-wrap:break-word}
+  #inventoryPanel .tools > * {flex:1 1 13rem;min-height:44px;font-size:1rem}
+  #docSearch {width:100%;flex:1 1 18rem}
+  #board .stockPanel .metrics {grid-template-columns:repeat(auto-fit,minmax(min(100%,max(9.5rem,calc(25% - 12px))),1fr))}
+  #board .legend strong {overflow-wrap:anywhere}
+  #board .heatLine {grid-template-columns:minmax(6.5em,1.3fr) repeat(3,minmax(5.5em,1fr));min-width:calc(23em + 12px)}
+  #board article:has(> .heatLine) {overflow-x:auto}
+  #board article:has(> .heatLine) :is(h2,small) {position:sticky;left:0}
+  #board .heatLine > * {overflow-wrap:normal}
+  #board .stockPanel .tools {flex-wrap:wrap}
+  #board .stockPanel .tools > button {flex:1 1 10rem}
+  @media(max-width:830px){
+    #inventoryPanel .tools {position:static}
+    #inventoryPanel .tools > * {flex-basis:100%}
+    #grid article, #grid button {scroll-margin-block-end:7rem}
+    #mobile {box-shadow:0 0 0 12px #f6f6f9}
+    #scanForm button {flex-grow:1}
+  }
+  #board .columns {width:max-content;min-width:100%;gap:4px;grid-template-columns:none!important;grid-auto-flow:column;grid-auto-columns:minmax(max-content,1fr)}
+  #board .columns button {padding-inline:3px;font-size:clamp(12px,3cqw,15px)}
+  .columns b,.columns span {white-space:nowrap}
+  .ringText {max-width:100%;line-height:1.15}
+
+  .stockLine .row,.bookPaper .tools,.row.qty,#scanForm {flex-wrap:wrap}
+  #scanForm #scanBox {flex:1 1 12rem}
+  #scanForm button {min-height:44px}
+  dialog .row > button, #close {min-height:44px;min-width:44px}
+  dialog .row > h2, #titleCart {flex:1 1 9rem}
+  #board .tools > *,dialog .row > *,aside .row > * {max-inline-size:100%}
+  #board .tools .push {margin-inline-start:0}
+  #basket.open {z-index:30}
+  @media(max-width:600px),(max-height:520px) {
+    #inventoryPanel .tools {position:static}
+    dialog {max-height:94dvh;padding:14px}
+    .bookPaper,.panels article,.stockPanel {padding:12px}
+    #board .metrics {gap:8px}
+    #board .tools button,.bookTabs button {padding:9px}
+    nav #branch {max-width:100%;flex:1 1 10rem}
+    #basket.open {max-height:95dvh;padding:16px}
+  }
+  @media(max-width:440px) {
+    #board .filters label {flex:1 1 100%}
+    .bookTabs {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr))}
+    .bookTabs button {font-size:1rem}
+    #board .heat {padding:10px}
+    .heatLine {font-size:12px}
+  }
+}
+@media screen and (max-width:650px) {
+  .bookPaper:has(.tableWrap) .tools:first-child::after {
+    content:"Scroll wide tables sideways";
+    color:#53607c;
+    font-size:0.875rem;
+    flex-basis:100%;
+  }
+}
