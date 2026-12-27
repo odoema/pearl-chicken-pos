@@ -209,8 +209,8 @@ await tally(u,b);await deny(tally(u,names[1]));await deny(tally(fin,b));await de
 // Recall: held batches cannot be sold or moved, and the person who held them cannot release them.
 await deny(u.holdBatch('lot2',true));await mgr.holdBatch('lot2',true)
 await assert.rejects(staff[2].sell({2:1},{...receipt(names[2],2),total:products[2][2]}),/available/)
-{const s=await stock(names[2]),k='lot2',c=staff[2],r={...receipt(names[2],2),total:products[2][2],cost:3500,tax:Math.round(products[2][2]*18/118),treatment:'Standard',ids:[k],cuts:{[k]:1},what:[2],batches:['x'],shift:c.sid,method:'Cash'}
- const forced=what=>runTransaction(c.db,async tx=>{await c.reg.writeSale(tx,names[2],c.uid,{...r,what});tx.set(c.ref('branches',names[2],'sales',r.id,'proof','0'),{gross:r.total,cost:3500,tax:r.tax,created:serverTimestamp()});tx.set(c.stockRef(names[2]),{...s,qty:{...s.qty,[k]:s.qty[k]-1},ids:[k],lastSale:r.id,updated:serverTimestamp()});tx.set(c.ref('branches',names[2],'sales',r.id),{...r,what,uid:c.uid,paidAt:serverTimestamp()})})
+{const k='lot2',c=staff[2],r={...receipt(names[2],2),total:products[2][2],cost:3500,tax:Math.round(products[2][2]*18/118),treatment:'Standard',ids:[k],cuts:{[k]:1},what:[2],batches:['x'],shift:c.sid,method:'Cash'}
+ const forced=what=>runTransaction(c.db,async tx=>{const s=(await tx.get(c.stockRef(names[2]))).data();await c.reg.writeSale(tx,names[2],c.uid,{...r,what});tx.set(c.ref('branches',names[2],'sales',r.id,'proof','0'),{gross:r.total,cost:3500,tax:r.tax,created:serverTimestamp()});tx.set(c.stockRef(names[2]),{...s,qty:{...s.qty,[k]:s.qty[k]-1},ids:[k],lastSale:r.id,updated:serverTimestamp()});tx.set(c.ref('branches',names[2],'sales',r.id),{...r,what,uid:c.uid,paidAt:serverTimestamp()})})
  await deny(forced([2]))
  await deny(mgr.shift(names[2],names[5],(x,t)=>{x.qty[k]-=1;t.qty[k]=1;t.lots[k]=x.lots[k];return {...x.lots[k],lotId:k,n:1,type:'Transfer'}}))
  await assert.rejects(mgr.holdBatch('lot2',false),/different person/)
