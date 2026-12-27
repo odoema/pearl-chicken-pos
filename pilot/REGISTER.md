@@ -8,6 +8,14 @@ Sign in with Staff · Google. Administrators start in the management demo. Choos
 
 Practice with PC001 twice. The two Griller Plates cost UGX 28,600. Enter UGX 30,000 cash and check UGX 1,400 change. Simulate only in DEMO. View your receipt, the batch numbers and the remaining stock. Check Daily close & receipts before repeating any payment with an uncertain result.
 
+## Cash counter
+
+With a shift open, the side panel is a cash till. Tap or scan the packs, enter the cash handed over (or press a note key), check the change and press Complete cash sale. Enter also completes it. The change stays on screen until the next item is added. Mobile money and card go through Other payment. Short cash, missing stock and repeat taps are refused.
+
+## Public orders
+
+`takeOrders` in live/app.js is false, so the public shop cannot text, call or bill a branch. Set it to true only after Biyinzika confirms prices, contacts and staffing.
+
 ## Equipment
 
 - A keyboard scanner should send a final Enter to the barcode input. PC001 through PC019 are internal test codes. The administrator maps actual codes under Register → Barcode directory. Reopen Register on other tills to reload the directory.

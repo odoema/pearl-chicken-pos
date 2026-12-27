@@ -13,7 +13,7 @@ const run=fn=>async(...args)=>{try{await fn(...args)}catch(e){alert(e.inventory?
 const safe=escapeText
 function leave(){
  active.clear();codesMap={};forgetRegisters();if(auth)signOut(auth)
- clearBoard();branch.disabled=false;admin=false;pos=false;cart=carts[0];carts[1]={};branch.disabled=false;modal.close();modal.replaceChildren();render()
+ clearBoard();branch.disabled=false;admin=false;pos=false;lastSale=null;cart=carts[0];carts[1]={};branch.disabled=false;modal.close();modal.replaceChildren();render()
 }
 window.logout=leave
 $('mode').onclick=run(async()=>{
@@ -152,7 +152,7 @@ window.flipDemo=run(async()=>{
 window.openTill=b=>{
  if(b&&b!==shop&&total&&!confirm('Clear basket and switch branch?'))return
  if(b&&b!==shop){shop=branch.value=b;cart=carts[1]={}}
- requestId++;emptyBoard();render();scrollTo(0,0);reconnect()
+ requestId++;lastSale=null;emptyBoard();render();scrollTo(0,0);reconnect()
 }
 import {runTransaction} from 'firebase/firestore/lite'
 import {blank,receive,deduct,transfer,details,seedInventory,label} from './inventory.mjs'
@@ -995,7 +995,7 @@ window.paymentFields=()=>{
   el.innerHTML=sample?'Simulation only · Enter a fictional reference.':code?method+' · '+dial+' · Merchant '+safe(code)+' · '+money(total)+'<br>Customer pays on their own phone. Never enter a PIN here.':'Merchant code unavailable. No automatic charge. Only record a payment already verified externally.'
  }
 }
-window.finishTill=async r=>{
+window.finishTill=async (r,counter=false)=>{
  const state=here(),scope=sessionKey(),basket={...cart}
  if(!state)warn('Open the shift before checkout.')
  r.shift=state.s.id
@@ -1004,19 +1004,19 @@ window.finishTill=async r=>{
   try{r.paymentRef=codeOf($('payRef').value)}catch(e){warn(e.message)}
 
  }
- if($('member').value.trim()){
+ if($('member')?.value.trim()&&!counter){
   try{r.member=codeOf($('member').value)}catch(e){warn(e.message)}
   if(r.member.length<8)warn('Card IDs need at least eight characters.')
  }
  if(!sample&&!navigator.onLine){
-  if(r.method!=='Cash'||r.member||!$('member').dataset.offline)warn('Reopen checkout offline for a cash sale without loyalty.')
+  if(r.method!=='Cash'||r.member||(!counter&&!$('member').dataset.offline))warn('Reopen checkout offline for a cash sale without loyalty.')
   const value=offlinePlan(basket)
   r.captured=dayValue(kDay())
   try{localStorage.setItem(queuePrefix()+r.id,JSON.stringify({time:Date.now(),r,basket}))}catch{warn('Local storage unavailable. Do not accept this payment.')}
   Object.assign(r,{provisional:true,tax:value.tax,treatment:value.treatment})
   return
  }
- if($('member').dataset.offline||scope!==sessionKey())warn('Connection changed. Reopen checkout.')
+ if((!counter&&$('member').dataset.offline)||scope!==sessionKey())warn('Connection changed. Reopen checkout.')
  await window.saveSale(r,basket)
  if(!sample){
   state.s=shiftSale(state.s,r)
@@ -1140,9 +1140,57 @@ window.tillPanel=()=>{
  const s=here()?.s,n=jobs().length
  $('checkout').textContent=!s?'Open or resume shift':sample?'Simulate payment':navigator.onLine?'Take payment':'Queue cash sale'
  $('checkout').disabled=s?!total:false
- $('extra').insertAdjacentHTML('afterbegin',tool('desk',(s?'Shift · '+s.count+' sales':'Register & devices')+(n?' · '+n+' pending':'')))
+ $('extra').insertAdjacentHTML('afterbegin',tool('desk',(s?'Shift · '+s.count+(s.count===1?' sale':' sales'):'Register & devices')+(n?' · '+n+' pending':'')))
  bind('desk',window.registerView)
+ cashDesk(s)
 }
 
+
+// Cash counter: the whole sale happens in the side panel, with no dialogs.
+let tender='',tenderFor=-1,selling=false,lastSale=null
+const notes=n=>[...new Set([n,...[1000,5000,10000,20000,50000,100000].map(x=>Math.ceil(n/x)*x)])].slice(0,6)
+function cashDesk(shift){
+ $('cashDesk')?.remove();$('checkout').hidden=false
+ if(!shift)return
+ if(total!==tenderFor){tender='';tenderFor=total}
+ if(!total){
+  $('checkout').hidden=true
+  $('items').classList.toggle('sold',!!lastSale)
+  if(lastSale)$('extra').insertAdjacentHTML('beforebegin','<div id=cashDesk><div class=changeDue><span>Change to give</span><strong>'+money(lastSale.change)+'</strong><small>'+(lastSale.provisional?'Offline · waiting to sync · ':'')+'Sold '+money(lastSale.total)+' · '+safe(lastSale.id)+'</small></div><button class=full id=lastSlip>Print or view receipt</button></div>')
+  if($('lastSlip'))$('lastSlip').onclick=()=>receipt(lastSale)
+  return
+ }
+ lastSale=null;$('items').classList.remove('sold')
+ $('checkout').insertAdjacentHTML('beforebegin','<form id=cashDesk><label>Cash received · UGX<input id=cashIn type=number inputmode=numeric min=0 step=1 autocomplete=off></label><div class=noteKeys>'+notes(total).map((n,i)=>'<button type=button data-cash="'+n+'">'+(i?n.toLocaleString('en-US'):'Exact')+'</button>').join('')+'</div><div class=changeDue aria-live=polite><span id=cashNote></span><strong id=cashChange></strong></div><button class="red full" id=sellCash>'+(sample?'Complete demo sale':navigator.onLine?'Complete cash sale':'Queue offline cash sale')+'</button></form>')
+ $('checkout').textContent='Other payment · MoMo, Airtel, card';$('checkout').hidden=!sample&&!navigator.onLine
+ const input=$('cashIn');input.value=tender
+ const check=()=>{
+  tender=input.value
+  const paid=Number(tender),ok=tender.trim()!==''&&Number.isSafeInteger(paid)&&paid>=total&&paid<=1e9
+  $('cashNote').textContent=ok?'Change to give':tender===''?'Enter the cash handed over':'Still to pay'
+  $('cashChange').textContent=ok?money(paid-total):tender===''?'':money(Math.max(0,total-paid))
+  $('sellCash').disabled=!ok||selling
+  return ok
+ }
+ input.oninput=check;check()
+ $('cashDesk').querySelectorAll('[data-cash]').forEach(b=>b.onclick=()=>{input.value=b.dataset.cash;check()})
+ $('cashDesk').onsubmit=e=>{e.preventDefault();if(check())sellForCash(Number(input.value))}
+}
+const sellForCash=localError(async paid=>{
+ if(selling||!onTill()||!total||paid<total)return
+ selling=true;$('basket').inert=true;document.querySelector('main>section').inert=true
+ let sold=null
+ try{
+  if(!await checkTill())return
+  if(Object.keys(cart).some(estimate)&&!confirm('This basket includes estimated prices. Has the branch confirmed these amounts?'))return
+  const r={id:uuid().slice(0,13),shop,date:new Date().toLocaleString('en-GB',{timeZone:'Africa/Kampala'}),items:lines(cart),total,method:'Cash',change:paid-total}
+  try{await finishTill(r,true)}catch(e){throw Error(e.inventory?e.message:'Save not confirmed. Check Daily close before you retry or give change.')}
+  sold=r;cart=carts[1]={};tender=''
+ }finally{
+  selling=false;$('basket').inert=false;document.querySelector('main>section').inert=false
+  lastSale=sold;render()
+  if(sold&&matchMedia('(min-width:831px)').matches)$('scanBox').focus()
+ }
+})
 
 window.reloadTill=reconnect

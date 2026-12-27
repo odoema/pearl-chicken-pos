@@ -6,7 +6,9 @@ const products=[
 ['Standard Bag','1.2–1.39 kg',16500,9,1],['Muchomo Bag','1.4–1.69 kg',20400,10,1],
 ['Soup Pack','1 kg',7900,13,3]]
 const estimate=i=>Number(i)>=14?' · Estimated':''
-const demo=location.hostname.endsWith('github.io'),branch=$('branch'),modal=$('modal')
+// Public pickup requests stay a demonstration until Biyinzika confirms prices and branch contacts.
+const takeOrders=false
+const demo=!takeOrders||location.hostname.endsWith('github.io'),branch=$('branch'),modal=$('modal')
 let pos=false,filter=0,carts=[{},{}],cart=carts[0],total=0,shop=Object.hasOwn(shops,localStorage.shop)?localStorage.shop:'Mukono',promptInstall
 branch.innerHTML=Object.keys(shops).map(s=>'<option>'+s+'</option>').join('')
 branch.value=shop
@@ -20,6 +22,7 @@ $('search').oninput=menu
 function change(i,n){cart[i]=Math.min(99,(cart[i]||0)+n);if(!cart[i])delete cart[i];render()}
 function lines(c){return Object.entries(c).map(([i,n])=>n+' × '+products[i][0]+' '+products[i][1]+' — '+money(products[i][2]*n)+estimate(i))}
 function render(){
+document.body.classList.toggle('till',pos)
 $('scanForm').hidden=!pos
 $('heading').textContent=pos?(inDemo()?'DEMO · Point of sale':'Point of sale'):'Shop chicken'
 $('mode').textContent=pos?'Sign out':'Staff · Google'
@@ -44,7 +47,7 @@ $('checkout').onclick=async()=>{
 if(pos){if($('checkout').textContent==='Open or resume shift')return registerView();$('checkout').disabled=true;const ok=await checkTill();render();if(!ok||!total)return}
 if(pos&&Object.keys(cart).some(estimate)&&!confirm('This basket includes estimated prices. Has the branch confirmed these amounts?'))return;if(!pos){
 const phone='+256'+(shops[shop]||713243632),body=['Pickup request · '+shop,...lines(cart),money(total),'Please confirm availability, price and pickup time.'].join('\n')
-show('Review pickup',summary()+(demo?'<p>Demo only. No request will be sent.</p>':'<p>Send the prepared SMS to '+(shops[shop]?shop:'the central office')+' and wait for confirmation. Pay at pickup. SMS charges may apply.</p><a class="red full" href="sms:'+phone+(/iPhone|iPad/.test(navigator.userAgent)?'&':'?')+'body='+encodeURIComponent(body)+'">Open SMS</a><a class=full href="tel:'+phone+'">Call '+phone+'</a><button class="full dark" onclick="wallet()">MTN MoMo / Airtel Money</button><button class=full id=copy>Copy request</button>'))
+show('Review pickup',summary()+(demo?'<p><b>Demonstration only.</b> Nothing is sent to the branch and no payment is taken.</p><button class="full dark" onclick="modal.close()">Back to shop</button>':'<p>Send the prepared SMS to '+(shops[shop]?shop:'the central office')+' and wait for confirmation. Pay at pickup. SMS charges may apply.</p><a class="red full" href="sms:'+phone+(/iPhone|iPad/.test(navigator.userAgent)?'&':'?')+'body='+encodeURIComponent(body)+'">Open SMS</a><a class=full href="tel:'+phone+'">Call '+phone+'</a><button class="full dark" onclick="wallet()">MTN MoMo / Airtel Money</button><button class=full id=copy>Copy request</button>'))
 if(!demo)$('copy').onclick=async()=>{await navigator.clipboard.writeText(body);$('copy').textContent='Copied'}
 return}
 show(inDemo()?'DEMO · Payment':'Payment',summary()+'<p>For mobile money, verify the amount and recipient in the merchant account before confirming. Pilot records only.</p><select id=method><option>Cash</option><option>MTN MoMo</option><option>Airtel Money</option><option>Card</option></select><div id=cash><label>Cash received · UGX<input type=number inputmode=numeric id=received></label><b id=change></b></div><button class="full red" id=finish>'+(inDemo()?'Simulate payment':'Confirm paid')+'</button>')
@@ -63,6 +66,6 @@ function escapeText(s){let d=document.createElement('div');d.textContent=s;retur
 function receipt(r){show((inDemo()?'Demo · ':'')+'Pearl Chicken',(r.provisional?'<h3>OFFLINE · PROVISIONAL · Sync required</h3>':'')+(r.paymentRef?'<p>Payment ref '+escapeText(r.paymentRef)+'</p>':'')+(r.member?'<p>Card '+escapeText(r.member)+' · '+escapeText(String(r.points??'Check balance'))+' stamps</p>':'')+'<p>'+escapeText(r.shop+' · '+r.date+' · '+r.id)+'</p>'+r.items.map(escapeText).join('<br>')+(r.alerts?.length?'<p class=danger>Low stock<br>'+r.alerts.map(escapeText).join('<br>')+'</p>':'')+(r.batches?'<p>Batches · '+r.batches.map(escapeText).join(', ')+'</p>':'')+'<p>VAT included · '+money(r.tax||0)+' · '+escapeText(r.treatment||'Review')+'</p><hr><b>'+escapeText(r.method)+' · '+money(r.total)+'</b><p>Change '+money(r.change)+'</p><button class="dark full" onclick="printSlip()">Print receipt</button><a class=full id=mail>Prepare receipt email</a>');$('mail').hidden=!!r.provisional;$('mail').href='mailto:?subject='+encodeURIComponent((inDemo()?'DEMO · ':'')+'Pearl Chicken receipt '+r.id)+'&body='+encodeURIComponent([r.shop,r.date,...r.items,r.method+' · '+money(r.total),'VAT '+money(r.tax||0),'Internal receipt · No URA submission'].join('\n'))}
 window.onbeforeinstallprompt=e=>{e.preventDefault();promptInstall=e}
 $('install').onclick=async()=>{if(promptInstall){await promptInstall.prompt();promptInstall=null}else show('Install Pearl Chicken','<p>On iPhone, open Safari and tap Share → Add to Home Screen. On Android or desktop, open the browser menu and select Install app or Add to Home screen if available.</p>')}
-document.querySelector('header').insertAdjacentHTML('afterend','<div class=pilotBar>Management pilot · Confirm prices and availability before paying</div>')
+document.querySelector('header').insertAdjacentHTML('afterend','<div class=pilotBar>Demonstration · Prices unconfirmed · Orders are not sent</div>')
 menu();render()
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js')

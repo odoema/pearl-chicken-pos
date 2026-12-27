@@ -272,3 +272,31 @@ label.check input{flex:none;width:20px;height:20px;min-height:0;margin:1px 0 0;a
  #board .columns button{font-size:11px;padding-inline:1px}
  #ops .opRanks div button{padding:9px 8px;font-size:13px}
 }
+
+/* Cash counter */
+@media screen{
+ #cashDesk{margin-top:14px;display:grid;gap:10px}
+ #cashDesk label{font-weight:600;font-size:14px}
+ #cashDesk input{width:100%;margin-top:6px;font-size:24px;font-weight:700;padding:10px 14px;min-height:54px}
+ #cashDesk .full{margin:0}
+ .noteKeys{display:grid;grid-template-columns:repeat(auto-fit,minmax(max(4.6rem,calc(33.3% - 6px)),1fr));gap:6px}
+ .noteKeys button{padding:9px 4px;min-height:44px;font-size:14px;border-radius:10px;background:var(--soft)}
+ .changeDue{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:2px 10px;background:#fff6da;border-radius:12px;padding:11px 14px}
+ .changeDue span{font-size:14px}
+ .changeDue strong{font-size:24px}
+ .changeDue small{flex-basis:100%;margin:0;font-size:12px}
+ #sellCash{font-size:17px;min-height:54px}
+ body.till #cashDesk~#checkout{background:white;color:var(--navy);border:1px solid #dedfe9;margin-top:8px;padding:11px;font-size:14px}
+ body.till .empty{padding:22px 0}
+ body.till .empty svg{width:52px;margin-bottom:8px}
+ /* Denser product keys at the till: more of the range on one screen */
+ body.till #grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,10.5rem),1fr));gap:10px}
+ body.till #grid figure{padding:5px 0}
+ body.till #grid figure::before{width:min(52%,92px)}
+ body.till #grid article>:not(figure){margin-inline:12px}
+ body.till #grid article h3{font-size:15px;margin-top:9px}
+ body.till #grid article small{margin-block:1px 7px;font-size:13px}
+ body.till #grid article .row{padding-bottom:10px;font-size:15px}
+ body.till #items.sold .empty{padding:8px 0}
+ body.till #items.sold .empty :is(svg,p){display:none}
+}
