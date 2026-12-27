@@ -208,7 +208,7 @@ const publish=async(who,rev,p,alone)=>runTransaction(who.db,async tx=>{
  if(alone!=='pointer')tx.set(who.ref('prices',String(rev)),{rev,p,reason:'Test prices',uid:who.uid,created:serverTimestamp()})
  if(alone!=='list')tx.set(who.ref('catalogue','current'),{rev,p,updated:serverTimestamp()})
 })
-const list=products.map(x=>x[2]),dearer=list.map(n=>n+500)
+const list=Array.from(products,x=>x[2]),dearer=list.map(n=>n+500)
 for(const who of [u,fin])await deny(publish(who,1,dearer))
 await deny(publish(mgr,2,dearer));await deny(publish(mgr,1,dearer,'list'));await deny(publish(mgr,1,dearer,'pointer'));await deny(publish(mgr,1,dearer.with(3,5)));await deny(publish(mgr,1,dearer.slice(1)))
 await publish(mgr,1,dearer)
