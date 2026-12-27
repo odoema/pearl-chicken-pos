@@ -22,5 +22,5 @@ try{
   rmSync(dir,{recursive:true})
   console.log('PASS backup and restore '+first.match(/(\d+) records/)[0])
  }
-}finally{java.kill()}
+}catch(e){console.log(('FAIL '+e.stack+'\ncode '+e.code).split('\n').filter(l=>!l.includes('node_modules')).slice(0,9).join('\nFAIL '));process.exitCode=1}finally{java.kill()}
 
