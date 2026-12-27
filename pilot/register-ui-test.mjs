@@ -61,7 +61,7 @@ export async function exercise({a,names,read,stock,src,app,receiveLot,port,proje
  $('opsForm').requestSubmit()
  for(let i=0;i<100&&$('board').inert;i++)await new Promise(resolve=>setTimeout(resolve,40))
  assert.deepEqual(alerts,[])
- const record=await read(a.ref('retailIntelligence',b+'_'+new Date(Date.now()+10800000).toISOString().slice(0,7)))
+ const record=await read(a.ref('retailIntelligence','Mukono_'+new Date(Date.now()+10800000).toISOString().slice(0,7)))
  assert.equal(JSON.parse(record.payload)[0].value,2345000)
  await w.dashboard();await press('opsLaunch')
  $('ops').querySelector('[data-op=t1]').click()
