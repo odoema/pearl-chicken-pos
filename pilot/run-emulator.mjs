@@ -11,6 +11,6 @@ try{
  java.stdout.on('data',buf=>{if(buf.toString().includes('Dev App Server is now running'))ready=true})
  for(let i=0;i<160&&!ready&&java.exitCode===null;i++)await delay(250)
  if(!ready)throw Error('Local emulator failed to start')
- await import('./emulator-test.mjs')
+ await import(process.env.SUITE||'./emulator-test.mjs')
 }finally{java.kill()}
 
