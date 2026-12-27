@@ -1255,7 +1255,7 @@ const sellForCash=localError(async paid=>{
 // Two-person approvals: refunds and reopening a closed period.
 let demoApprovals=[]
 const approvalList=async()=>sample?demoApprovals.slice():(await getDocs(query(collection(db,'approvals'),orderBy('created','desc'),limit(60)))).docs.map(d=>d.data())
-const whenOf=x=>x?.toDate?.().toLocaleString('en-GB',{timeZone:'Africa/Kampala'})||x||''
+const whenOf=x=>x?(x.toDate?.()||new Date(x)).toLocaleString('en-GB',{timeZone:'Africa/Kampala',dateStyle:'medium',timeStyle:'short'}):''
 async function requestApproval(o){
  if(o.memo.trim().length<5)warn('Give a reason of five or more characters.')
  if((await approvalList()).some(a=>a.state==='Pending'&&a.type===o.type&&a.link===o.link))warn('A request for this is already waiting for approval.')

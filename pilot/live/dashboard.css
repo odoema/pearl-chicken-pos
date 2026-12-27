@@ -314,5 +314,5 @@ label.check input{flex:none;width:20px;height:20px;min-height:0;margin:1px 0 0;a
  .priceRows input{margin:0;text-align:right;font-weight:700}
  .priceRows small{display:inline;margin:0;color:#895000}
  .pickupTag{display:inline-block;margin-top:6px;background:#fff0c0;color:var(--navy);border-radius:8px;padding:5px 10px;font-size:13px}
- .handover{margin-top:0}
+ dialog .handover{margin-top:10px}
 }
