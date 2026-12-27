@@ -11,4 +11,4 @@ fi
 export PEARL_UI="$HOME/pearl-ui/node_modules/jsdom"
 node run-emulator.mjs > "$HOME/pearl-test.log" 2>&1
 echo "EXIT $?"
-grep -v "^[A-Z][a-z]* [0-9]*, 20\|WARNING\|INFO\|io.g" "$HOME/pearl-test.log" | tail -${1:-25} | cut -c1-300
+grep "^PASS\|Error\|at async file\|expected\|actual\|io.grpc.StatusRuntimeException: [A-Z_]*: [^e]" "$HOME/pearl-test.log" | grep -v "^PASS [A-Z][a-z ]*$\|PERMISSION_DENIED" | tail -${1:-22} | cut -c1-260

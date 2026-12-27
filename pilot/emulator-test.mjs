@@ -27,7 +27,7 @@ function client(uid,email=uid+'@example.invalid',verified=true){
  const ref=(...path)=>sdk.doc(db,...path),stockRef=b=>ref('inventory',b)
  const registerOps=register({ref,serverTimestamp}),sid=crypto.randomUUID()
  const own=structuredClone(products)
- const env={priceRev:0,menu(){},render(){},need(){},itemsOf,registerOps,...sdk,...accounts,...inventory,...controls,db,ref,stockRef,auth:{currentUser:{uid}},products:own,window:{},sample:null,pos:true,admin:uid==='owner',kDay:i=>day(-i||0),statusOf:(s,i)=>details(s,i,date,day(3)),skuName:i=>products[i][0]}
+ const env={priceRev:0,menu(){},render(){},need(){},itemsOf,registerOps,...sdk,...accounts,...inventory,...controls,db,ref,stockRef,auth:{currentUser:{uid}},products:own,window:{},sample:null,pos:true,admin:['owner','mgr','fin','fin2'].includes(uid),kDay:i=>day(-i||0),statusOf:(s,i)=>details(s,i,date,day(3)),skuName:i=>products[i][0]}
  const body='let cart={},liveData=null;'+chunk('const lockRef=', 'const actor=')+chunk('function warn(', 'const logLine=')+';return {shift,loadPrices,sell:(basket,r)=>{cart=basket;return window.saveSale(r)}}'
  const {shift,sell,loadPrices}=new Function(...Object.keys(env),body)(...Object.values(env))
  return {db,ref,stockRef,uid,email,shift,sid,reg:registerOps,loadPrices,prices:own,sell:(c,r)=>sell(c,{shift:sid,...(['MTN MoMo','Airtel Money'].includes(r.method)?{paymentRef:'TEST0'+uid.toUpperCase()}:{}),...r})}
@@ -187,7 +187,8 @@ assert.equal(race.filter(x=>x.status==='fulfilled').length,1)
 assert.equal((await stock(b)).qty.lot0,0)
 console.log('PASS simultaneous checkout')
 // Roles
-await assert.rejects(fin.shift(b,null,s=>({})),()=>true)
+const lose=who=>who.shift(b,null,s=>{s.qty.lot17-=1;return {...s.lots.lot17,lotId:'lot17',n:1,type:'Write-off'}})
+await deny(lose(fin));await lose(mgr);assert.equal((await stock(b)).qty.lot17,0)
 await deny(getDocs(collection(u.db,'approvals')));await deny(getDocs(collection(u.db,'deposits')));await deny(getDocs(collection(u.db,'finance')))
 await getDocs(collection(mgr.db,'finance'));await getDocs(collection(fin.db,'inventoryEvents'))
 await deny(setDoc(mgr.ref('finance','m1'),{...expense(b),id:'m1',uid:mgr.uid}))
