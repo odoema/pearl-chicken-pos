@@ -43,7 +43,8 @@ Stop if any command fails. The 85 rules simulations require the Firebase Rules A
 
 Google authentication uses memory-only sessions. A reload signs staff out. The admin opens **Switch to live → Open till → Manage branch** to assign or revoke a Google email and enter confirmed public merchant codes. Each assignment replaces the previous branch. Staff cannot change assignments. Sign out on shared devices.
 
-- staff/{email} holds a branch name. Only administrators can list and manage assignments. A verified staff account can read its own assignment.
+- staff/{email} holds a branch name and a role (cashier, manager or finance; cashier if missing). Only administrators can list and manage assignments. A verified staff account can read its own assignment.
+- approvals, deposits, prices and catalogue/current support two-person approvals and published prices. See [roles](REGISTER.md#roles-and-approvals). Only catalogue/current is public.
 - control/access is a read-permission check for administrator status. The document need not exist.
 - branches/{branch}/sales/{id} holds a receipt, items, method, staff UID and server timestamp. Staff can read and create only in their assigned branch.
 - branches/{branch}/orders/{id} holds a pickup. Staff can create and change only its status after creation.
@@ -81,6 +82,8 @@ Choose Branch and Compare with for side-by-side totals. Selecting the second bra
 Product and stock selections match whole receipts containing an eligible item. Product bars show all units in those baskets. Stock is current, never reconstructed for old dates. Queue figures refer to current open orders. When date or payment filters narrow the receipt set, current indicators are limited to branches with matching sales.
 
 **Receipts & journal** lists up to 50 most recent matches. Search by ID or branch for older receipts. Export includes all matching receipts. Each sale contributes to the general ledger, including tax and batch cost entries. See [Accounting](ACCOUNTING.md) for details. Balancing does not verify collection, costs, tax, profitability or statutory compliance. There is no automatic tax invoice or fiscal integration. Print or Save PDF through the browser. Use Pickup queue for pickup tickets and Inventory → Recent movements for stock documents.
+
+Run `node roles-test.mjs` and `node cash-counter-test.mjs` for the till, roles, prices and pickups, and `sh cloudtest.sh` in Google Cloud Shell for the security rules.
 
 Run `node analytics-test.mjs` in this directory to check date boundaries, branch comparison, product and inventory filters, empty periods and balanced gross sales entries.
 

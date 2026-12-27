@@ -12,6 +12,25 @@ Practice with PC001 twice. The two Griller Plates cost UGX 28,600. Enter UGX 30,
 
 With a shift open, the side panel is a cash till. Tap or scan the packs, enter the cash handed over (or press a note key), check the change and press Complete cash sale. Enter also completes it. The change stays on screen until the next item is added. Mobile money and card go through Other payment. Short cash, missing stock and repeat taps are refused.
 
+## Pickups
+
+Staff move a pickup through Received, Preparing and Ready. Only a paid sale can mark it Collected: press Take payment & hand over, take the money, and the sale, stock and pickup save together. A basket worth less than the pickup is refused unless prices changed in between. Pickups need a connection.
+
+## Prices
+
+Owner and managers use Prices on the dashboard or till. A reason is required and every version is kept. Tills read the new list before their next sale, and the server refuses an old one. An offline cash sale settles at the price it was sold at if prices changed only once since. The five estimates stay marked until the first list is published. Weights and new products still need a code change.
+
+## Roles and approvals
+
+| Role | Can do | Cannot do |
+| --- | --- | --- |
+| Cashier | Sell, pickups and shifts at one branch | See other branches, books or approvals |
+| Manager | Sell at any branch, stock, prices, deposits, voids, ask for refunds | Post to the ledger, approve refunds, verify deposits |
+| Finance | Books, close periods, approve refunds and reopening, verify deposits | Sell, move stock, change prices |
+| Owner | All of the above, assign staff | Approve or verify something they entered themselves |
+
+Refunds, deposit verification and reopening a closed period need two different people. Security rules enforce this, not only the screens. A live refund is impossible until a second person has the finance or owner role. Expenses, supplier payments and journals still need only one finance person. In DEMO, use View as on the dashboard to play each role.
+
 ## Public orders
 
 `takeOrders` in live/app.js is false, so the public shop cannot text, call or bill a branch. Set it to true only after Biyinzika confirms prices, contacts and staffing.
@@ -28,7 +47,7 @@ MTN MoMo and Airtel Money require external confirmation. Enter a unique payment 
 
 Issue an optional anonymous card before online payment or enter an existing card. Give the customer the ID. Each linked receipt can earn one stamp. Ten stamps give Gold status without a cash discount. A pending stamp can be retried in Loyalty balance using both card and receipt IDs. Do not collect phone numbers. Credits do not reverse visit stamps.
 
-Managers can void an unpaid basket with a reason, cancel an uncollected pickup or record a full credit against an uncredited receipt. Draft basket edits are not fiscal voids. For a partial credit use Accounting → New entry → Credit note. Use a separate payout fund. No goods are automatically restocked. Check accounting documents and actual repayment independently.
+Managers can void an unpaid basket with a reason or cancel an uncollected pickup. Refunds are requested under Refund requests & voids and approved by a different person (see Roles and approvals). Draft basket edits are not fiscal voids. For a partial credit, finance starts the request from Accounting → New entry → Credit note. Use a separate payout fund. No goods are automatically restocked. Check accounting documents and actual repayment independently.
 
 ## Offline and closing
 
