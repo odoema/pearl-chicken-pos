@@ -7,8 +7,8 @@ const products=[
 ['Soup Pack','1 kg',7900,13,3]]
 let priceRev=0 // 0 is the built-in list. Published lists count up from 1.
 const estimate=i=>!priceRev&&Number(i)>=14?' · Estimated':''
-// Public pickup requests stay a demonstration until Biyinzika confirms prices and branch contacts.
-const takeOrders=false
+// Public pickup requests by SMS, call and mobile money. Set to false to make the shop a demonstration.
+const takeOrders=true
 const demo=!takeOrders||location.hostname.endsWith('github.io'),branch=$('branch'),modal=$('modal')
 let pos=false,filter=0,carts=[{},{}],cart=carts[0],total=0,shop=Object.hasOwn(shops,localStorage.shop)?localStorage.shop:'Mukono',promptInstall
 branch.innerHTML=Object.keys(shops).map(s=>'<option>'+s+'</option>').join('')
@@ -67,6 +67,6 @@ function escapeText(s){let d=document.createElement('div');d.textContent=s;retur
 function receipt(r){show((inDemo()?'Demo · ':'')+'Pearl Chicken',(r.provisional?'<h3>OFFLINE · PROVISIONAL · Sync required</h3>':'')+(r.paymentRef?'<p>Payment ref '+escapeText(r.paymentRef)+'</p>':'')+(r.member?'<p>Card '+escapeText(r.member)+' · '+escapeText(String(r.points??'Check balance'))+' stamps</p>':'')+'<p>'+escapeText(r.shop+' · '+r.date+' · '+r.id)+'</p>'+r.items.map(escapeText).join('<br>')+(r.alerts?.length?'<p class=danger>Low stock<br>'+r.alerts.map(escapeText).join('<br>')+'</p>':'')+(r.batches?'<p>Batches · '+r.batches.map(escapeText).join(', ')+'</p>':'')+'<p>VAT included · '+money(r.tax||0)+' · '+escapeText(r.treatment||'Review')+'</p><hr><b>'+escapeText(r.method)+' · '+money(r.total)+'</b><p>Change '+money(r.change)+'</p><button class="dark full" onclick="printSlip()">Print receipt</button><a class=full id=mail>Prepare receipt email</a>');$('mail').hidden=!!r.provisional;$('mail').href='mailto:?subject='+encodeURIComponent((inDemo()?'DEMO · ':'')+'Pearl Chicken receipt '+r.id)+'&body='+encodeURIComponent([r.shop,r.date,...r.items,r.method+' · '+money(r.total),'VAT '+money(r.tax||0),'Internal receipt · No URA submission'].join('\n'))}
 window.onbeforeinstallprompt=e=>{e.preventDefault();promptInstall=e}
 $('install').onclick=async()=>{if(promptInstall){await promptInstall.prompt();promptInstall=null}else show('Install Pearl Chicken','<p>On iPhone, open Safari and tap Share → Add to Home Screen. On Android or desktop, open the browser menu and select Install app or Add to Home screen if available.</p>')}
-document.querySelector('header').insertAdjacentHTML('afterend','<div class=pilotBar>Demonstration · Prices unconfirmed · Orders are not sent</div>')
+document.querySelector('header').insertAdjacentHTML('afterend','<div class=pilotBar>Management pilot · Confirm prices and availability before paying</div>')
 menu();render()
 if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js')

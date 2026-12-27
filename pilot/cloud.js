@@ -18,7 +18,7 @@ const run=fn=>async(...args)=>{try{await fn(...args)}catch(e){alert(e.inventory?
 const safe=escapeText
 function leave(){
  active.clear();codesMap={};forgetRegisters();if(auth)signOut(auth)
- clearBoard();branch.disabled=false;admin=false;role=ownRole='';pos=false;lastSale=null;pickup=null;usePrices(basePrices,0);cart=carts[0];carts[1]={};branch.disabled=false;modal.close();modal.replaceChildren();render();menu()
+ clearBoard();branch.disabled=false;admin=false;role=ownRole='';pos=false;lastSale=null;pickup=null;$('view').hidden=true;usePrices(basePrices,0);cart=carts[0];carts[1]={};branch.disabled=false;modal.close();modal.replaceChildren();render();menu()
  if(db)loadPrices().catch(()=>{})
 }
 window.logout=leave
@@ -44,7 +44,7 @@ $('mode').onclick=run(async()=>{
    if(!Object.hasOwn(shops,b)){leave();return alert('No branch assigned. Ask the administrator to add your Google email.')}
    shop=branch.value=b;branch.disabled=true
   }
-  pos=true;cart=carts[1];render();if(admin)await flipDemo();else await reconnect()
+  pos=true;cart=carts[1];render();if(admin){await flipDemo();if(can('sell'))openTill()}else await reconnect()
  }catch(e){leave();throw e}
 })
 window.isManager=()=>admin
@@ -110,10 +110,18 @@ const board=document.createElement('div')
 board.id='board'
 const titleShop=document.title
 const brand=document.querySelector('nav strong')
+// Always one tap between the till and the dashboard.
+function viewSwitch(){
+ const v=$('view'),toTill=!board.hidden
+ v.hidden=!pos||!admin||(toTill&&!can('sell'))
+ v.textContent=toTill?'Point of sale':'Dashboard'
+}
+$('view').onclick=()=>board.hidden?dashboard():openTill()
 const syncBrand=()=>{
  const mgmt=!board.hidden
  brand.textContent=mgmt?'Retail Intelligence':'Pearl Chicken'
  document.title=mgmt?'Biyinzika Retail Intelligence':titleShop
+ viewSwitch()
 }
 new MutationObserver(syncBrand).observe(board,{attributes:true,attributeFilter:['hidden']})
 board.hidden=true
@@ -1193,11 +1201,13 @@ function corrections(){
  })
 }
 window.tillPanel=()=>{
+ viewSwitch()
  if(!total||pickup?.b!==shop)pickup=null
  $('locationText').innerHTML=safe('Till · '+shop)+(pickup?'<br><b class=pickupTag>Pickup '+safe(pickup.id.slice(0,8))+' · hands over when paid</b>':'')
  const s=here()?.s,n=jobs().length
  $('checkout').textContent=!s?'Open or resume shift':sample?'Simulate payment':navigator.onLine?'Take payment':'Queue cash sale'
  $('checkout').disabled=s?!total:false
+ if(!s)$('mobile').textContent='Open a shift to start selling'
  $('extra').insertAdjacentHTML('afterbegin',tool('desk',(s?'Shift · '+s.count+(s.count===1?' sale':' sales'):'Register & devices')+(n?' · '+n+' pending':'')))
  bind('desk',window.registerView)
  cashDesk(s)
@@ -1221,7 +1231,14 @@ function cashDesk(shift){
  }
  lastSale=null;$('items').classList.remove('sold')
  $('checkout').insertAdjacentHTML('beforebegin','<form id=cashDesk><label>Cash received · UGX<input id=cashIn type=number inputmode=numeric min=0 step=1 autocomplete=off></label><div class=noteKeys>'+notes(total).map((n,i)=>'<button type=button data-cash="'+n+'">'+(i?n.toLocaleString('en-US'):'Exact')+'</button>').join('')+'</div><div class=changeDue aria-live=polite><span id=cashNote></span><strong id=cashChange></strong></div><button class="red full" id=sellCash>'+(sample?'Complete demo sale':navigator.onLine?'Complete cash sale':'Queue offline cash sale')+'</button></form>')
- $('checkout').textContent='Other payment · MoMo, Airtel, card';$('checkout').hidden=!sample&&!navigator.onLine
+ $('checkout').hidden=true
+ if(sample||navigator.onLine){
+  $('cashDesk').insertAdjacentHTML('beforeend','<div class=payKeys><small>Or pay with</small>'+[...networks,'Card'].map(m=>'<button type=button data-pay="'+m+'">'+m+'</button>').join('')+'</div>')
+  $('cashDesk').querySelectorAll('[data-pay]').forEach(b=>b.onclick=async()=>{
+   await $('checkout').onclick()
+   if(modal.open&&$('method')){$('method').value=b.dataset.pay;await $('method').onchange()}
+  })
+ }
  const input=$('cashIn');input.value=tender
  const check=()=>{
   tender=input.value

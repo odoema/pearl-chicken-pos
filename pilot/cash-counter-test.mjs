@@ -44,9 +44,14 @@ try{
  await p.evaluate(()=>change(9,99));await p.locator('[data-cash]').first().click();await p.locator('#sellCash').click();await p.waitForTimeout(200)
  assert.match(alerts.join(),/requested/);assert.equal((await peek()).shift.count,2)
  assert.equal(alerts.length,1,alerts.join())
- await p.evaluate(()=>{cart=carts[1]={};change(0,1)});await p.locator('#checkout').click();assert.equal(await p.locator('#method').isVisible(),true)
- await p.evaluate(()=>{modal.close();pos=false;cart=carts[0]={0:1};render();$('checkout').onclick()})
- assert.match(await p.locator('#modal').innerText(),/Demonstration only/)
- assert.equal(await p.locator('#modal a').count(),0,'public orders must not link to a branch')
- console.log('Cash counter passed: short cash, change, exact, double tap, stock check, shift totals, receipt, demo-only orders')
+ await p.evaluate(()=>{cart=carts[1]={};change(0,1)});
+ for(const m of ['MTN MoMo','Airtel Money','Card']){await p.locator('[data-pay="'+m+'"]').click();assert.equal(await p.inputValue('#method'),m);await p.evaluate(()=>modal.close())}
+ // Till and dashboard are always one tap apart.
+ await p.locator('#view').click();await p.waitForSelector('#opsLaunch');assert.equal(await p.locator('#view').innerText(),'Point of sale')
+ await p.locator('#view').click();assert.equal(await p.locator('#cashDesk').isVisible(),true);assert.equal(await p.locator('#view').innerText(),'Dashboard')
+ // Public orders reach the branch by SMS, call or mobile money.
+ await p.evaluate(()=>{pos=false;cart=carts[0]={0:1};render();$('checkout').onclick()})
+ const order=await p.locator('#modal').innerText();for(const w of ['Open SMS','Call +256788234792','MTN MoMo / Airtel Money','Copy request'])assert.ok(order.includes(w),w)
+ assert.match(await p.locator('#modal a').first().getAttribute('href'),/^sms:\+256788234792\?body=Pickup%20request/)
+ console.log('Cash counter passed: short cash, change, exact, double tap, stock check, shift totals, receipt, mobile money, view switch, SMS orders')
 }finally{await browser.close()}

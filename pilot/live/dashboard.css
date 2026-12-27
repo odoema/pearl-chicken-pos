@@ -286,7 +286,6 @@ label.check input{flex:none;width:20px;height:20px;min-height:0;margin:1px 0 0;a
  .changeDue strong{font-size:24px}
  .changeDue small{flex-basis:100%;margin:0;font-size:12px}
  #sellCash{font-size:17px;min-height:54px}
- body.till #cashDesk~#checkout{background:white;color:var(--navy);border:1px solid #dedfe9;margin-top:8px;padding:11px;font-size:14px}
  body.till .empty{padding:22px 0}
  body.till .empty svg{width:52px;margin-bottom:8px}
  /* Denser product keys at the till: more of the range on one screen */
@@ -315,4 +314,25 @@ label.check input{flex:none;width:20px;height:20px;min-height:0;margin:1px 0 0;a
  .priceRows small{display:inline;margin:0;color:#895000}
  .pickupTag{display:inline-block;margin-top:6px;background:#fff0c0;color:var(--navy);border-radius:8px;padding:5px 10px;font-size:13px}
  dialog .handover{margin-top:10px}
+}
+
+@media screen{
+ nav #view{background:var(--gold);color:var(--navy);border-color:var(--gold)}
+ body.till #install{display:none}
+ .payKeys{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+ .payKeys small{grid-column:1/-1;margin:2px 0 0;font-size:13px}
+ .payKeys button{padding:9px 4px;min-height:46px;font-size:13px;line-height:1.2;border-radius:10px}
+ .payKeys [data-pay="MTN MoMo"]{background:#ffcc00;border-color:#ffcc00}
+ .payKeys [data-pay="Airtel Money"]{background:#d9001b;border-color:#d9001b;color:white}
+}
+@media screen and (max-width:830px){nav #view{margin-left:auto}nav #view:not([hidden])+#mode{margin-left:0}}
+@media screen{
+ body:has(#board:not([hidden])) nav #view:not([hidden]){margin-left:auto}
+ body:has(#board:not([hidden])) nav #view:not([hidden])+#mode{margin-left:0}
+}
+@media screen and (max-width:430px){
+ body.till nav{gap:6px}
+ body.till nav img{width:42px;height:42px}
+ body.till nav strong{font-size:15px}
+ body.till nav button{font-size:12.5px;padding:9px 8px}
 }

@@ -4,13 +4,13 @@ The register works with the same 18 branch IDs as the existing dashboard. No bra
 
 ## Start a shift
 
-Sign in with Staff · Google. Administrators start in the management demo. Choose the branch and Open till. On a phone tap Review sale even with an empty basket. Open or resume shift, enter the opening float in whole UGX, then Open shift. Use one device per cashier and branch. Keep each person's credentials separate.
+Sign in with Staff · Google. Selling staff land on the point of sale. The owner and managers start in DEMO. Use the yellow header button to move between Point of sale and Dashboard. On a phone tap Review sale even with an empty basket. Open or resume shift, enter the opening float in whole UGX, then Open shift. Use one device per cashier and branch. Keep each person's credentials separate.
 
 Practice with PC001 twice. The two Griller Plates cost UGX 28,600. Enter UGX 30,000 cash and check UGX 1,400 change. Simulate only in DEMO. View your receipt, the batch numbers and the remaining stock. Check Daily close & receipts before repeating any payment with an uncertain result.
 
 ## Cash counter
 
-With a shift open, the side panel is a cash till. Tap or scan the packs, enter the cash handed over (or press a note key), check the change and press Complete cash sale. Enter also completes it. The change stays on screen until the next item is added. Mobile money and card go through Other payment. Short cash, missing stock and repeat taps are refused.
+With a shift open, the side panel is a cash till. Tap or scan the packs, enter the cash handed over (or press a note key), check the change and press Complete cash sale. Enter also completes it. The change stays on screen until the next item is added. MTN MoMo, Airtel Money and Card each have a button under it. Short cash, missing stock and repeat taps are refused.
 
 ## Pickups
 
@@ -33,7 +33,7 @@ Refunds, deposit verification and reopening a closed period need two different p
 
 ## Public orders
 
-`takeOrders` in live/app.js is false, so the public shop cannot text, call or bill a branch. Set it to true only after Biyinzika confirms prices, contacts and staffing.
+`takeOrders` in live/app.js is true: the shop prepares an SMS or call to the chosen branch and shows mobile money steps. Set it to false to turn the shop into a demonstration.
 
 ## Equipment
 
