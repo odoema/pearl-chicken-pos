@@ -222,8 +222,10 @@ await deny(mgr.tidyStock(b).then(()=>updateDoc(mgr.stockRef(b),{'lots.lot17':sdk
 // Petty cash leaves the seller's own drawer, within limits, and the close expects it.
 {const drawer=async(who,amount,x={})=>runTransaction(who.db,tx=>who.reg.payout(tx,x.b||b,who.uid,{id:crypto.randomUUID(),b:x.b||b,date,shift:who.sid,amount,debit:6030,memo:'Boda delivery',...x}))
  await deny(drawer(u,50001));await deny(drawer(u,1000,{debit:1010}));await deny(drawer(u,1000,{date:day(-1)}));await drawer(u,4000)
- await deny(updateDoc(u.reg.current(b,u.uid),{paid:0,updated:serverTimestamp()}));await assert.rejects(drawer(u,50000),/not that much/)
- const s=await read(u.reg.current(b,u.uid));assert.equal(s.paid,4000)
+ await deny(updateDoc(u.reg.current(b,u.uid),{paid:0,updated:serverTimestamp()}));await drawer(u,50000);await deny(drawer(u,50000))
+ {const c=staff[1],shop=names[1],s=await read(c.reg.current(shop,c.uid)),id='over';assert.equal(s.cash,0);await assert.rejects(drawer(c,20000,{b:shop}),/not that much/)
+  await deny(runTransaction(c.db,async tx=>{tx.set(c.ref('branches',shop,'payouts',id),{id,b:shop,date,shift:s.id,amount:20000,debit:6030,memo:'Too much',uid:c.uid,created:serverTimestamp()});tx.set(c.reg.current(shop,c.uid),{...s,paid:20000,payout:id,updated:serverTimestamp()})}))}
+ const s=await read(u.reg.current(b,u.uid));assert.equal(s.paid,54000)
  await deny(getDocs(collection(u.db,'branches',names[1],'payouts')));await getDocs(collection(fin.db,'branches',b,'payouts'))}
 // Money above the limit needs an approved request that matches it.
 {const big=(who,q,x={})=>runTransaction(who.db,async tx=>{const id=q?.id||crypto.randomUUID();tx.set(who.ref('finance',id),{...expense(b,500001),id,uid:who.uid,...x});if(q)tx.update(who.ref('approvals',id),{state:'Approved',by:who.uid,at:serverTimestamp()})})
