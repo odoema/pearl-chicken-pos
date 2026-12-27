@@ -27,7 +27,7 @@ function client(uid,email=uid+'@example.invalid',verified=true){
  const ref=(...path)=>sdk.doc(db,...path),stockRef=b=>ref('inventory',b)
  const registerOps=register({ref,serverTimestamp}),sid=crypto.randomUUID()
  const own=structuredClone(products)
- const env={run:f=>f,actor:()=>uid,keys:names,opInventory:null,confirm:()=>true,priceRev:0,menu(){},render(){},need(){},itemsOf,registerOps,...sdk,...accounts,...inventory,...controls,db,ref,stockRef,auth:{currentUser:{uid}},products:own,window:{},sample:null,pos:true,admin:['owner','mgr','fin','fin2'].includes(uid),kDay:i=>day(-i||0),statusOf:(s,i)=>details(s,i,date,day(3)),skuName:i=>products[i][0]}
+ const env={readStock:async b=>(await getDoc(stockRef(b))).data()||inventory.blank(),run:f=>f,actor:()=>uid,keys:names,opInventory:null,confirm:()=>true,priceRev:0,menu(){},render(){},need(){},itemsOf,registerOps,...sdk,...accounts,...inventory,...controls,db,ref,stockRef,auth:{currentUser:{uid}},products:own,window:{},sample:null,pos:true,admin:['owner','mgr','fin','fin2'].includes(uid),kDay:i=>day(-i||0),statusOf:(s,i)=>details(s,i,date,day(3)),skuName:i=>products[i][0]}
  const body='let cart={},liveData=null;'+chunk('const lockRef=', 'const actor=')+chunk('function warn(', 'const logLine=')+';return {shift,holdBatch,tidyStock,loadPrices,sell:(basket,r)=>{cart=basket;return window.saveSale(r)}}'
  const {shift,sell,loadPrices,holdBatch,tidyStock}=new Function(...Object.keys(env),body)(...Object.values(env))
  return {db,ref,stockRef,uid,email,shift,holdBatch,tidyStock,sid,reg:registerOps,loadPrices,prices:own,sell:(c,r)=>sell(c,{shift:sid,...(['MTN MoMo','Airtel Money'].includes(r.method)?{paymentRef:'TEST0'+uid.toUpperCase()}:{}),...r})}
