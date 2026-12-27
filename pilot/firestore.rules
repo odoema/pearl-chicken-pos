@@ -5,12 +5,22 @@ service cloud.firestore {
    return request.auth != null && request.auth.token.email_verified == true && request.auth.token.firebase.sign_in_provider == 'google.com';
   }
   function admin() { return verified() && request.auth.token.email == 'owner@example.invalid'; }
+  // Roles. The owner is admin(). Staff documents without a role are cashiers.
+  function me() { return get(/databases/$(database)/documents/staff/$(request.auth.token.email)).data; }
+  function duty() { return me().get('role','cashier'); }
+  function manager() { return admin() || (verified() && duty()=='manager'); }
+  function finance() { return admin() || (verified() && duty()=='finance'); }
+  function office() { return admin() || (verified() && duty() in ['manager','finance']); }
   function assigned(b) {
-   return shopOK(b) && (admin() || (verified() && get(/databases/$(database)/documents/staff/$(request.auth.token.email)).data.branch == b));
+   return shopOK(b) && (admin() || (verified() && (me().branch == b || duty() in ['manager','finance'])));
+  }
+  // Finance reviews money, so it never takes money at a till.
+  function seller(b) {
+   return shopOK(b) && (admin() || (verified() && (duty()=='manager' || (duty()=='cashier' && me().branch == b))));
   }
   match /retailSites/{name} {
-   allow get: if admin() || (verified() && get(/databases/$(database)/documents/staff/$(request.auth.token.email)).data.branch==name);
-   allow list: if admin();
+   allow get: if office() || (verified() && me().branch==name);
+   allow list: if office();
    allow create, update: if admin() && name.matches('[A-Za-z0-9][A-Za-z0-9 .-]{1,39}') && request.resource.data.keys().hasOnly(['enabled']) && request.resource.data.enabled is bool;
   }
   function selling(b){
@@ -23,14 +33,14 @@ service cloud.firestore {
     return v.keys().hasOnly(['actor','updated','payload','rev']) && v.actor==request.auth.uid
      && v.updated==request.time && v.rev is int && v.payload is string && v.payload.size()<=480000;
    }
-   allow get: if admin();
-   allow create: if admin() && validOps() && request.resource.data.rev==1;
-   allow update: if admin() && validOps() && request.resource.data.rev==resource.data.rev+1;
+   allow get: if office();
+   allow create: if office() && validOps() && request.resource.data.rev==1;
+   allow update: if office() && validOps() && request.resource.data.rev==resource.data.rev+1;
   }
   match /staff/{email} {
    allow get: if admin() || (verified() && email == request.auth.token.email);
    allow list, delete: if admin();
-   allow create, update: if admin() && request.resource.data.keys().hasOnly(['branch']) && shopOK(request.resource.data.branch);
+   allow create, update: if admin() && request.resource.data.keys().hasOnly(['branch','role']) && request.resource.data.get('role','cashier') in ['cashier','manager','finance'] && shopOK(request.resource.data.branch);
   }
   function today(){return (request.time+duration.value(3,'h')).date();}
   function pad(n){return (n<10?'0':'')+string(n);}
@@ -47,16 +57,72 @@ service cloud.firestore {
    return signed(d) && d.date==iso(today()) && d.before==(request.method=='create'?'':resource.data.after)
     && d.reason is string && d.reason.size()>=6 && d.reason.size()<=180
     && d.until!=old && d.type==(d.until>old?'Close':'Reopen')
+    && (d.type=='Close' || (approved(d.id) && approval(d.id).type=='Reopen' && approval(d.id).after==d.after))
     && ((d.until==0 && d.after=='')||validDay(d.until,d.after))
     && d.until<=today().toMillis() && getAfter(/databases/$(database)/documents/periodHistory/$(d.id)).data==d;
   }
+  // Two-person approvals. The approval document and its effect share one ID and one commit.
+  function approval(id){ return getAfter(/databases/$(database)/documents/approvals/$(id)).data; }
+  function approved(id){
+   let a=approval(id);
+   return a.state=='Approved' && a.by==request.auth.uid && a.uid!=request.auth.uid && a.at==request.time;
+  }
+  match /approvals/{id} {
+   function requestOK(d){
+    return signed(d) && d.id==id && d.state=='Pending' && d.memo is string && d.memo.size()>=5 && d.memo.size()<=180
+     && ((d.type=='Credit note' && d.keys().hasOnly(['id','type','state','uid','created','memo','b','link','amount','account','name']) && shopOK(d.b) && d.link is string && d.link.size()>0 && d.amount is int && d.amount>0 && d.account in [1000,1010,1020,1030,1040])
+      || (d.type=='Reopen' && d.keys().hasOnly(['id','type','state','uid','created','memo','after','before','name']) && d.after is string && d.before is string));
+   }
+   function effect(d){
+    return d.type=='Credit note' ? getAfter(/databases/$(database)/documents/finance/$(id)).data.created==request.time
+     : getAfter(/databases/$(database)/documents/control/period).data.id==id;
+   }
+   allow read: if office();
+   allow create: if office() && requestOK(request.resource.data);
+   allow update: if resource.data.state=='Pending' && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['state','by','at'])
+    && request.resource.data.by==request.auth.uid && request.resource.data.at==request.time
+    && ((request.resource.data.state=='Rejected' && office())
+     || (request.resource.data.state=='Approved' && finance() && resource.data.uid!=request.auth.uid && effect(resource.data)));
+  }
+  match /deposits/{id} {
+   allow read: if office();
+   allow create: if manager() && signed(request.resource.data) && request.resource.data.keys().hasOnly(['id','b','date','value','ref','state','uid','created'])
+    && request.resource.data.id==id && request.resource.data.state=='Submitted' && shopOK(request.resource.data.b) && request.resource.data.date==iso(today())
+    && request.resource.data.value is int && request.resource.data.value>0 && request.resource.data.value<=100000000000
+    && request.resource.data.ref is string && request.resource.data.ref.size()>0 && request.resource.data.ref.size()<=100;
+   allow update: if finance() && resource.data.state=='Submitted' && resource.data.uid!=request.auth.uid
+    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['state','evidence','by','at'])
+    && request.resource.data.state in ['Verified','Rejected'] && request.resource.data.by==request.auth.uid && request.resource.data.at==request.time
+    && request.resource.data.evidence is string && request.resource.data.evidence.size()>0 && request.resource.data.evidence.size()<=100;
+  }
+  // Published prices. Each version is permanent. Sales name the version they used.
+  function amountOK(n){ return n is int && n>=100 && n<=10000000; }
+  function listOK(p){
+   return p is list && p.size()==19 && amountOK(p[0]) && amountOK(p[1]) && amountOK(p[2]) && amountOK(p[3]) && amountOK(p[4]) && amountOK(p[5]) && amountOK(p[6])
+    && amountOK(p[7]) && amountOK(p[8]) && amountOK(p[9]) && amountOK(p[10]) && amountOK(p[11]) && amountOK(p[12]) && amountOK(p[13]) && amountOK(p[14])
+    && amountOK(p[15]) && amountOK(p[16]) && amountOK(p[17]) && amountOK(p[18]);
+  }
+  match /catalogue/current {
+   allow get: if true;
+   allow create,update: if manager() && request.resource.data.keys().hasOnly(['rev','p','updated']) && request.resource.data.updated==request.time
+    && request.resource.data.rev==(request.method=='create'?0:resource.data.rev)+1
+    && getAfter(/databases/$(database)/documents/prices/$(string(request.resource.data.rev))).data.created==request.time
+    && getAfter(/databases/$(database)/documents/prices/$(string(request.resource.data.rev))).data.p==request.resource.data.p;
+  }
+  match /prices/{rev} {
+   allow read: if admin() || (verified() && exists(/databases/$(database)/documents/staff/$(request.auth.token.email)));
+   allow create: if manager() && signed(request.resource.data) && request.resource.data.keys().hasOnly(['rev','p','reason','uid','created'])
+    && string(request.resource.data.rev)==rev && listOK(request.resource.data.p)
+    && request.resource.data.reason is string && request.resource.data.reason.size()>=5 && request.resource.data.reason.size()<=180
+    && getAfter(/databases/$(database)/documents/catalogue/current).data.rev==request.resource.data.rev;
+  }
   match /control/period {
    allow get: if verified();
-   allow create,update: if admin() && lockOK(request.resource.data);
+   allow create,update: if finance() && lockOK(request.resource.data);
   }
   match /periodHistory/{id}{
-   allow read: if admin();
-   allow create: if admin() && signed(request.resource.data) && request.resource.data.id==id && getAfter(/databases/$(database)/documents/control/period).data==request.resource.data;
+   allow read: if office();
+   allow create: if finance() && signed(request.resource.data) && request.resource.data.id==id && getAfter(/databases/$(database)/documents/control/period).data==request.resource.data;
   }
   function manual(a){return a in [1000,1010,1020,1030,1040,1100,1300,1400,1500,1590,2100,2200,2300,3000,3100,6000,6010,6020,6030,6040,6050,6060,6070];}
   function validPayment(d){
@@ -81,13 +147,15 @@ service cloud.firestore {
     || (d.amount>0 && (
      (d.type=='Expense' && wallet && d.debit in [6000,6010,6020,6030,6040,6050,6070] && d.vat is int && d.vat>=0 && d.vat<=d.amount)
      || (d.type=='Settlement' && wallet && d.account!=1010 && d.fee is int && d.fee>=0 && d.fee<d.amount)
-     || (d.type in ['Supplier payment','Credit note'] && wallet && validPayment(d))
+     || (d.type=='Supplier payment' && wallet && validPayment(d))
+     || (d.type=='Credit note' && wallet && approved(d.id) && approval(d.id).type=='Credit note' && approval(d.id).amount==d.amount && approval(d.id).link==d.link
+      && approval(d.id).b==d.b && approval(d.id).account==d.account && validPayment(d))
      || (d.type in ['Opening','Journal'] && manual(d.debit) && manual(d.account) && d.account!=d.debit && (d.type=='Journal'||d.account in [3000,3100]))
     )));
   }
   match /finance/{entry}{
-   allow read: if admin();
-   allow create: if admin() && request.resource.data.id==entry && validFinance(request.resource.data);
+   allow read: if office();
+   allow create: if finance() && request.resource.data.id==entry && validFinance(request.resource.data);
   }
   function controlOK(key,d){
    return (key.matches('paid-.*') && getAfter(/databases/$(database)/documents/finance/$(d.id)).data.type in ['Supplier payment','Credit note'] && getAfter(/databases/$(database)/documents/finance/$(d.id)).data.created==request.time
@@ -96,8 +164,8 @@ service cloud.firestore {
     && getAfter(/databases/$(database)/documents/inventoryEvents/$(d.id)).data.guard==key);
   }
   match /financeControl/{key}{
-   allow read: if admin();
-   allow create,update: if admin() && controlOK(key,request.resource.data);
+   allow read: if office();
+   allow create,update: if office() && controlOK(key,request.resource.data);
   }
   function moveStock(b,s){
    let e=getAfter(/databases/$(database)/documents/inventoryEvents/$(s.lastEvent)).data;
@@ -123,12 +191,12 @@ service cloud.firestore {
     && e.pay in [1000,1010,2000] && e.tax in ['Exempt','Zero','Standard','Outside'] && e.supplier.size()>0 && e.bill.size()>0 && e.guard.matches('bill-.*')
     && getAfter(/databases/$(database)/documents/financeControl/$(e.guard)).data.id==e.id))));
   }
-  function price(i){return [14300,11000,8100,12900,6200,16900,20800,24700,12900,24500,13800,9100,4800,32500,11100,11500,16500,20400,7900][i];}
+  function price(i,rev){return rev!=0 ? get(/databases/$(database)/documents/prices/$(string(rev))).data.p[i] : [14300,11000,8100,12900,6200,16900,20800,24700,12900,24500,13800,9100,4800,32500,11100,11500,16500,20400,7900][i];}
   function term(i,r,stock,after){
    let k=i<r.ids.size()?r.ids[i]:r.ids[0];
    let lot=stock.lots[k];
    let n=r.cuts[k];
-   let gross=price(lot.sku)*n;
+   let gross=price(lot.sku,r.get('rev',0))*n;
    return i>=r.ids.size()?[0,0,0]:[(lot.expires>=today().toMillis() && cutOK(k,stock.qty,after,r.cuts)?gross:-1000000000000),lot.cost*n,(lot.tax=='Standard'?math.round(gross*18.0 / 118):0)];
   }
   function partial(i,r,stock,d,after){
@@ -145,8 +213,18 @@ service cloud.firestore {
    return p in ['0','1','2','3','4','5'] && d.created==request.time && sale.paidAt==request.time && sale.uid==request.auth.uid && i<sale.ids.size()
     && partial(i,sale,stock,d,getAfter(/databases/$(database)/documents/inventory/$(b)).data.qty);
   }
+  function revOK(r){
+   let path=/databases/$(database)/documents/catalogue/current;
+   let now=exists(path)?get(path).data.rev:0;
+   let rev=r.get('rev',0);
+   // An offline cash sale may settle at the version it was sold under, one change back.
+   return rev==now || ('captured' in r && rev==now-1);
+  }
+  function orderOK(b,id,r){
+   return !('order' in r) || getAfter(/databases/$(database)/documents/branches/$(b)/orders/$(r.order)).data.sale==id;
+  }
   match /branches/{b}/sales/{id}/proof/{p}{
-   allow create: if assigned(b) && validProof(b,id,p,request.resource.data);
+   allow create: if seller(b) && validProof(b,id,p,request.resource.data);
   }
   function proof(b,id,n,i){
    return n>i*4?getAfter(/databases/$(database)/documents/branches/$(b)/sales/$(id)/proof/$(string(i))).data:{'gross':0,'cost':0,'tax':0};
@@ -161,7 +239,7 @@ service cloud.firestore {
    let g=proof(b,id,n,5);
    return r.total==a.gross+c.gross+d.gross+e.gross+f.gross+g.gross && r.cost==a.cost+c.cost+d.cost+e.cost+f.cost+g.cost && r.tax==a.tax+c.tax+d.tax+e.tax+f.tax+g.tax;
   }
-  match /managementDemo/{branch} { allow read: if admin(); }
+  match /managementDemo/{branch} { allow read: if office(); }
   match /control/{id} { allow get: if admin(); }
   match /merchants/{b} {
    allow get: if true;
@@ -185,12 +263,12 @@ service cloud.firestore {
   }
   match /inventory/{b} {
    allow get: if assigned(b);
-   allow create: if admin() && moveStock(b,request.resource.data);
-   allow update: if (assigned(b) && request.resource.data.diff(resource.data).affectedKeys().hasAny(["lastSale"]) && deduction(b)) || (admin() && moveStock(b,request.resource.data));
+   allow create: if manager() && moveStock(b,request.resource.data);
+   allow update: if (seller(b) && request.resource.data.diff(resource.data).affectedKeys().hasAny(["lastSale"]) && deduction(b)) || (manager() && moveStock(b,request.resource.data));
   }
   match /inventoryEvents/{id} {
-   allow read: if admin();
-   allow create: if admin() && request.resource.data.id==id && eventOK(request.resource.data);
+   allow read: if office();
+   allow create: if manager() && request.resource.data.id==id && eventOK(request.resource.data);
   }
   function linkedStock(b,id) {
    let next = getAfter(/databases/$(database)/documents/inventory/$(b)).data;
@@ -218,19 +296,19 @@ service cloud.firestore {
    return signed(p) && p.id==r.id && p.b==b;
   }
   match /paymentRefs/{key}{
-   allow create: if signed(request.resource.data) && assigned(request.resource.data.b)
+   allow create: if signed(request.resource.data) && seller(request.resource.data.b)
     && key==paymentKey(getAfter(ticket(request.resource.data.b,request.resource.data.id)).data)
     && getAfter(ticket(request.resource.data.b,request.resource.data.id)).data.paidAt==request.time;
   }
   match /branches/{b}/registers/{u}{
-   allow read: if admin() || (assigned(b) && u==request.auth.uid);
-   allow create: if assigned(b) && u==request.auth.uid && request.resource.data.uid==u &&
+   allow read: if office() || (assigned(b) && u==request.auth.uid);
+   allow create: if seller(b) && u==request.auth.uid && request.resource.data.uid==u &&
     request.resource.data.keys().hasOnly(['id','uid','float','opened','cash','count','last']) &&
     request.resource.data.opened==request.time && request.resource.data.id.matches('^[a-z0-9-]{36}$') &&
     request.resource.data.float is int && request.resource.data.float>=0 && request.resource.data.float<=1000000000 &&
     request.resource.data.count==0 && request.resource.data.cash==0 && request.resource.data.last=='' &&
     !exists(/databases/$(database)/documents/branches/$(b)/shifts/$(request.resource.data.id));
-   allow update: if assigned(b) && u==request.auth.uid && tillSale(b,request.resource.data);
+   allow update: if seller(b) && u==request.auth.uid && tillSale(b,request.resource.data);
    allow delete: if assigned(b) && u==request.auth.uid &&
     getAfter(/databases/$(database)/documents/branches/$(b)/shifts/$(resource.data.id)).data.closed==request.time;
   }
@@ -246,11 +324,11 @@ service cloud.firestore {
   }
   match /barcodes/{key}{
    allow read: if verified() && (admin() || exists(/databases/$(database)/documents/staff/$(request.auth.token.email)));
-   allow create,update: if admin() && key.matches('^[A-Z0-9-]{5,40}$') && request.resource.data.sku is int && request.resource.data.sku>=0 && request.resource.data.sku<19;
+   allow create,update: if manager() && key.matches('^[A-Z0-9-]{5,40}$') && request.resource.data.sku is int && request.resource.data.sku>=0 && request.resource.data.sku<19;
   }
   match /branches/{b}/voids/{id}{
    allow read: if assigned(b);
-   allow create: if admin() && signed(request.resource.data) && shopOK(b) && request.resource.data.reason.size()>=5 &&
+   allow create: if manager() && signed(request.resource.data) && shopOK(b) && request.resource.data.reason.size()>=5 &&
     request.resource.data.total is int && request.resource.data.total>0 && request.resource.data.items is list;
   }
   function stampOK(d,card){
@@ -272,7 +350,7 @@ service cloud.firestore {
   }
   match /branches/{b}/sales/{id} {
    allow read: if assigned(b);
-   allow create: if assigned(b) && selling(b) && request.resource.data.keys().hasOnly(['uid','total','paidAt','method','items','change','date','shop','id','ids','cuts','batches','cost','tax','treatment','shift','paymentRef','member','captured'])
+   allow create: if seller(b) && selling(b) && revOK(request.resource.data) && orderOK(b,id,request.resource.data) && request.resource.data.keys().hasOnly(['uid','total','paidAt','method','items','change','date','shop','id','ids','cuts','batches','cost','tax','treatment','shift','paymentRef','member','captured','rev','order'])
     && request.resource.data.cost is int && request.resource.data.cost > 0
     && request.resource.data.tax is int && request.resource.data.tax >= 0 && request.resource.data.tax <= request.resource.data.total
     && request.resource.data.treatment is string
@@ -283,16 +361,25 @@ service cloud.firestore {
     && request.resource.data.paidAt == request.time && request.resource.data.method in ['Cash','MTN MoMo','Airtel Money','Card'];
   }
   match /branches/{b}/orders/{id} {
+   // Handing over a pickup needs its paid sale in the same commit.
+   function handover(){
+    let d=request.resource.data;
+    let old=resource.data;
+    let sale=getAfter(ticket(b,d.sale)).data;
+    return d.status=='Collected' && d.diff(old).affectedKeys().hasOnly(['status','sale'])
+     && sale.paidAt==request.time && sale.uid==request.auth.uid && sale.order==id
+     && (sale.total>=old.total || sale.get('rev',0)!=old.get('rev',0));
+   }
    allow read: if assigned(b);
-   allow create: if assigned(b) && request.resource.data.keys().hasOnly(['items','total','created','status','uid'])
+   allow create: if seller(b) && request.resource.data.keys().hasOnly(['items','total','created','status','uid','rev'])
     && request.resource.data.uid == request.auth.uid && request.resource.data.created == request.time && request.resource.data.items is list && request.resource.data.items.size()>0 && request.resource.data.items.size()<=19
+    && request.resource.data.get('rev',0) is int
     && request.resource.data.total is int && request.resource.data.total > 0 && request.resource.data.status == 'Received';
-   allow update: if assigned(b) && resource.data.status in ['Received','Preparing','Ready'] &&
-    ((request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']) && request.resource.data.status in ['Preparing','Ready','Collected'])
-    || (admin() && request.resource.data.status=='Cancelled' && request.resource.data.reason.size()>=5 && request.resource.data.approvedBy==request.auth.uid &&
+   allow update: if seller(b) && resource.data.status in ['Received','Preparing','Ready'] &&
+    ((request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']) && request.resource.data.status in ['Preparing','Ready'])
+    || handover()
+    || (manager() && request.resource.data.status=='Cancelled' && request.resource.data.reason.size()>=5 && request.resource.data.approvedBy==request.auth.uid &&
     request.resource.data.cancelled==request.time && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','reason','approvedBy','cancelled'])));
   }
  }
 }
-
-

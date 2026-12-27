@@ -5,7 +5,8 @@ const products=[
 ['Spring Bag','0.8–0.95 kg',11100,14,1],['Spring Plate','0.8–0.95 kg',11500,0,1],
 ['Standard Bag','1.2–1.39 kg',16500,9,1],['Muchomo Bag','1.4–1.69 kg',20400,10,1],
 ['Soup Pack','1 kg',7900,13,3]]
-const estimate=i=>Number(i)>=14?' · Estimated':''
+let priceRev=0 // 0 is the built-in list. Published lists count up from 1.
+const estimate=i=>!priceRev&&Number(i)>=14?' · Estimated':''
 // Public pickup requests stay a demonstration until Biyinzika confirms prices and branch contacts.
 const takeOrders=false
 const demo=!takeOrders||location.hostname.endsWith('github.io'),branch=$('branch'),modal=$('modal')
@@ -38,7 +39,7 @@ $('mobile').textContent=(pos?'Review sale':'View basket')+' ('+count+') · '+mon
 $('mobile').hidden=!pos&&!count
 $('checkout').disabled=!count
 $('checkout').textContent=pos?(inDemo()?'Simulate payment':'Take payment'):'Review order →'
-$('extra').innerHTML=(count?'<button class=full onclick="cart=carts[+pos]={};render()">Clear basket</button>':'')+(pos?'<button class=full onclick="inventory()">Inventory & alerts</button><button class=full onclick="queueView()">Pickup queue</button><button class=full onclick="report()">Daily close & receipts</button>'+(isManager()?'<button class="full dark" onclick="dashboard(true)">Sales dashboard</button>'+(inDemo()?'':'<button class="full dark" onclick="manage()">Manage branch</button>'):'')+' <small>'+(inDemo()?'DEMO · Changes reset on exit':'Shared branch records')+'</small>':'')
+$('extra').innerHTML=(count?'<button class=full onclick="cart=carts[+pos]={};render()">Clear basket</button>':'')+(pos?'<button class=full onclick="inventory()">Inventory & alerts</button><button class=full onclick="queueView()">Pickup queue</button><button class=full onclick="report()">Daily close & receipts</button>'+(isManager()?'<button class="full dark" onclick="dashboard(true)">Sales dashboard</button>'+(may('prices')?'<button class=full onclick="priceDesk()">Prices</button>':'')+(inDemo()||!may('staff')?'':'<button class="full dark" onclick="manage()">Staff & merchant codes</button>'):'')+' <small>'+(inDemo()?'DEMO · Changes reset on exit':'Shared branch records')+'</small>':'')
 if(pos)window.tillPanel()
 }
 function show(title,body){modal.innerHTML='<div class=row><h2 tabindex=-1 autofocus>'+title+'</h2><button class=push aria-label="Close" onclick="modal.close()">×</button></div><hr>'+body;modal.showModal()}

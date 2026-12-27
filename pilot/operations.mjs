@@ -78,6 +78,17 @@ export function operations(c){
   if(prior)rec.history=[...(prior.history||[]),{at:rec.updated,previous:prior.state||prior.value||'Edited'}]
   return commit(prior?data.map(x=>x===prior?rec:x):[rec,...data])
  }
+ // Deposits save one at a time, outside the shared register.
+ const bank=async(work,prior)=>{
+  if(!valid()||busy)return
+  busy=true;root.inert=true
+  try{
+   const rec=await work(),next=prior?data.map(x=>x===prior?rec:x):[rec,...data]
+   if(demo)await save(next)
+   if(valid()){data=next;render()}
+  }catch(e){if(valid())alert(e.message)}
+  finally{busy=false;root.inert=false}
+ }
  let acts={}
  function action(title,fn){const id='a'+Object.keys(acts).length;acts[id]=fn;return btn(id,title)}
  function form(title,fields,submit){
@@ -135,8 +146,11 @@ export function operations(c){
    if(inRange&&names.includes(b)){
     const old=at('target').find(r=>r.date===today)
     html+=metric([card('Today',money(s.actual),b),card('Daily target',s.target?money(s.target):'Unset',s.target?Math.round(100*s.actual/s.target)+'% achieved':'Set a goal'),card('Cash sales',money(s.cash),'Today'),card('Cash less deposits',money(s.cash-s.verified),'Review difference')])
-    html+=action('Set daily target',()=>form('Daily sales target',[amount('value','Target · UGX',s.target||'')],o=>update('target',o,old)))+create('Record deposit','bank',[field('ref','Deposit reference'),amount('value','Amount · UGX')],{state:'Submitted'})
-    html+=list('bank',r=>val(r.ref,money(r.value),r.state,r.evidence||'Awaiting bank evidence')+(r.state==='Submitted'?step(r,'Verify against statement','Verified',[field('evidence','Bank statement line reference')]):''))
+    html+=action('Set daily target',()=>form('Daily sales target',[amount('value','Target · UGX',s.target||'')],o=>update('target',o,old)))+(c.can('deposit')?action('Record deposit',()=>form('Record deposit',[field('ref','Deposit reference'),amount('value','Amount · UGX')],o=>{
+     if(group(data,'bank').some(x=>x.ref?.toLowerCase()===o.ref.toLowerCase()))throw Error('Reference already recorded.')
+     return bank(()=>c.deposits.submit(b,o))
+    })):'')
+    html+=list('bank',r=>val(r.ref,money(r.value),r.state,r.evidence||'Awaiting bank evidence')+(r.state!=='Submitted'?'':r.uid===c.me()?'<small>Recorded by you · needs a second person</small>':!c.can('approve')?'<small>Finance verifies this</small>':action('Verify against statement',()=>form('Verify against statement',[field('evidence','Bank statement line reference')],o=>bank(()=>c.deposits.verify(r,o.evidence),r)))))
     html+=table(['Shop','Sales today','Target','Attainment','Cash less verified'],rows.map(x=>[x.name,money(x.actual),money(x.target),x.target?Math.round(x.actual/x.target*100)+'%':'—',money(x.cash-x.verified)]))
    }
   }

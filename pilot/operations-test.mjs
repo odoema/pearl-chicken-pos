@@ -6,7 +6,7 @@ import {chromium} from 'playwright-core'
 const read=f=>fs.readFileSync(f,'utf8')
 // Test-only in-memory demo. All requests are intercepted, including Firebase.
 const data=vm.runInNewContext(read('seed.cjs').split('if(process.argv')[0]+';data',{require:createRequire(import.meta.url),console:{log(){}}})
-let js=read('cloud.js').replaceAll('\r','').replace(/const ready=fetch[\s\S]*?const ref=/,"const ready=Promise.resolve();auth={currentUser:{uid:'local'}};admin=true;const ref=")
+let js=read('cloud.js').replaceAll('\r','').replace(/const ready=fetch[\s\S]*?const ref=/,"const ready=Promise.resolve();auth={currentUser:{uid:'local'}};admin=true;role=ownRole='owner';const ref=")
 js+='\npos=true;cart=carts[1];shop=branch.value="Mukono";sample='+JSON.stringify(data)+';\n'+js.slice(js.indexOf(' stockDemo=seedInventory'),js.indexOf(' }\n disposeAnalytics();cart=carts[1]'))+'\nrender();window.testUI={openBooks,bookTabs,newEntry,barcodeDesk,devices,loyalty,corrections,compare(){state.branch="Mukono";state.other="Bukoto";paint()},report(tab){bookUI.tab=tab;renderBooks()}}'
 const body=buildSync({stdin:{contents:js,resolveDir:process.cwd()},bundle:true,write:false}).outputFiles[0].text
 const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL||'chrome'})
@@ -58,7 +58,9 @@ for(let i=0;i<11;i++){
 }
 console.log('All 18 locations and 77 operations viewport checks passed')
 await tab(1);await click('Set daily target');await submit({value:1234567});assert.match(await text(),/1,234,567/)
-await click('Record deposit');await submit({ref:'TEST-BANK',value:240000});await click('Verify against statement');await submit({evidence:'SLIP-01'})
+await click('Record deposit');await submit({ref:'TEST-BANK',value:240000});assert.match(await text(),/needs a second person/)
+const act=async who=>{await click('Sales dashboard');await p.selectOption('#persona',who);await click('Retail operations');await tab(1)}
+await act('finance');assert.equal(await p.getByRole('button',{name:'Record deposit'}).count(),0);await click('Verify against statement');await submit({evidence:'SLIP-01'});await act('owner')
 await tab(2);await click('Request replenishment');await submit({qty:20});await click('Allocate');await submit();await click('Dispatch');await submit({lot:'DEMO-120',ref:'DN-001'});await click('Confirm delivery');await submit({proof:'POD-101'});assert.match(await text(),/On time and in full/)
 await tab(3);await click('Log temperature');await submit({point:'Chiller 2',lot:'PC11-01A',reading:-11,limit:-18});await click('Document corrective action');await submit({note:'Checked by QA'})
 await click('Compare weights');await submit({lot:'PC11-01A',issued:10,received:9.8,note:'Test scale'});assert.match(await text(),/2.00%/)

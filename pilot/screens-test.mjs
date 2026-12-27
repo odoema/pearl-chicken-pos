@@ -6,7 +6,7 @@ import {chromium} from 'playwright-core'
 const read=f=>fs.readFileSync(f,'utf8')
 // Test-only in-memory demo. All requests are intercepted, including Firebase.
 const data=vm.runInNewContext(read('seed.cjs').split('if(process.argv')[0]+';data',{require:createRequire(import.meta.url),console:{log(){}}})
-let js=read('cloud.js').replaceAll('\r','').replace(/const ready=fetch[\s\S]*?const ref=/,"const ready=Promise.resolve();auth={currentUser:{uid:'local'}};admin=true;const ref=")
+let js=read('cloud.js').replaceAll('\r','').replace(/const ready=fetch[\s\S]*?const ref=/,"const ready=Promise.resolve();auth={currentUser:{uid:'local'}};admin=true;role=ownRole='owner';const ref=")
 js+='\npos=true;cart=carts[1];shop=branch.value="Mukono";sample='+JSON.stringify(data)+';\n'+js.slice(js.indexOf(' stockDemo=seedInventory'),js.indexOf(' }\n disposeAnalytics();cart=carts[1]'))+'\nrender();window.testUI={openBooks,bookTabs,newEntry,barcodeDesk,devices,loyalty,corrections,compare(){state.branch="Mukono";state.other="Bukoto";paint()},report(tab){bookUI.tab=tab;renderBooks()}}'
 const body=buildSync({stdin:{contents:js,resolveDir:process.cwd()},bundle:true,write:false}).outputFiles[0].text
 const browser=await chromium.launch({channel:process.env.BROWSER_CHANNEL||'chrome'})

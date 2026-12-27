@@ -1,19 +1,25 @@
 import {initializeApp} from 'firebase/app'
 import {initializeAuth,GoogleAuthProvider,signInWithPopup,signOut,browserPopupRedirectResolver,inMemoryPersistence} from 'firebase/auth'
 import {getFirestore,doc,collection,getDoc,getDocs,query,where,orderBy,limit,serverTimestamp,setDoc,deleteDoc,updateDoc} from 'firebase/firestore/lite'
-let auth,db,admin=false
+let auth,db,admin=false,role='',ownRole=''
 const ready=fetch('/__/firebase/init.json').then(r=>r.json()).then(config=>{
  const app=initializeApp(config)
  auth=initializeAuth(app,{persistence:inMemoryPersistence,popupRedirectResolver:browserPopupRedirectResolver})
  db=getFirestore(app)
 }).catch(()=>{})
 const ref=(...path)=>doc(db,...path)
+// Who may do what. Security rules enforce the same split on the server.
+const duties={sell:['owner','manager','cashier'],stock:['owner','manager'],prices:['owner','manager'],deposit:['owner','manager'],void:['owner','manager'],books:['owner','finance'],approve:['owner','finance'],staff:['owner']}
+const can=job=>duties[job].includes(role)
+const need=(job,who)=>{if(!can(job)){const e=Error(who+' only.');e.inventory=true;throw e}}
+window.may=can
 const coll=type=>collection(db,'branches',shop,type)
 const run=fn=>async(...args)=>{try{await fn(...args)}catch(e){alert(e.inventory?e.message:'Action failed. Check your connection and access. '+(e.code||''))}}
 const safe=escapeText
 function leave(){
  active.clear();codesMap={};forgetRegisters();if(auth)signOut(auth)
- clearBoard();branch.disabled=false;admin=false;pos=false;lastSale=null;cart=carts[0];carts[1]={};branch.disabled=false;modal.close();modal.replaceChildren();render()
+ clearBoard();branch.disabled=false;admin=false;role=ownRole='';pos=false;lastSale=null;pickup=null;usePrices(basePrices,0);cart=carts[0];carts[1]={};branch.disabled=false;modal.close();modal.replaceChildren();render();menu()
+ if(db)loadPrices().catch(()=>{})
 }
 window.logout=leave
 $('mode').onclick=run(async()=>{
@@ -24,10 +30,13 @@ $('mode').onclick=run(async()=>{
  provider.setCustomParameters({prompt:'select_account'})
  const {user}=await signInWithPopup(auth,provider)
  try{
-  try{await getDoc(ref('control','access'));admin=true}
+  try{await getDoc(ref('control','access'));admin=true;role='owner'}
   catch(e){if(e.code!=='permission-denied')throw e;admin=false}
+  const staff=admin?null:(await getDoc(ref('staff',user.email))).data()
+  if(staff){role=staff.role||'cashier';admin=['manager','finance'].includes(role)}
+  ownRole=role
   if(!admin){
-   const b=(await getDoc(ref('staff',user.email))).data()?.branch
+   const b=staff?.branch
    if(b&&!Object.hasOwn(shops,b)){
     const site=await getDoc(ref('retailSites',b))
     if(site.exists()){enableSite(b,site.data().enabled);restoreBranch()}
@@ -40,13 +49,14 @@ $('mode').onclick=run(async()=>{
 })
 window.isManager=()=>admin
 window.manage=run(async()=>{
- if(!admin||sample)return;const staff=await getDocs(collection(db,'staff'))
+ if(!can('staff')||sample)return;const staff=await getDocs(collection(db,'staff'))
  const codes=(await getDoc(ref('merchants',shop))).data()||{}
- show('Manage '+shop,'<p>All-branch administrator · '+safe(auth.currentUser.email)+'</p><label>Staff Google email<input id=email type=email placeholder="staff@example.com"></label><button class="full dark" id=add>Assign to '+shop+'</button><small>This replaces any previous branch assignment.</small>'+staff.docs.map(d=>'<p>'+safe(d.id)+' · '+safe(d.data().branch)+' <button class=revoke>Revoke</button></p>').join('')+'<hr><h3>Merchant codes</h3><small>Only enter codes verified by management. Blank disables payment.</small><label>MTN MoMo<input id=mtn inputmode=numeric></label><label>Airtel Money<input id=airtel inputmode=numeric></label><button class="full dark" id=codes>Save codes for '+shop+'</button>')
+ show('Staff · '+shop,'<p>Owner · '+safe(auth.currentUser.email)+'</p><label>Staff Google email<input id=email type=email placeholder="staff@example.com"></label><label>Role<select id=staffRole><option value=cashier>Cashier · sells at '+shop+' only</option><option value=manager>Manager · stock, prices, deposits, refund requests</option><option value=finance>Finance · books, approvals, no selling</option></select></label><button class="full dark" id=add>Save staff member</button><small>This replaces any previous role and branch. Refunds, deposits and reopening a period always need two different people.</small>'+staff.docs.map(d=>'<p>'+safe(d.id)+' · '+safe(d.data().role||'cashier')+' · '+safe(['manager','finance'].includes(d.data().role)?'all branches':d.data().branch)+' <button class=revoke>Revoke</button></p>').join('')+'<hr><h3>Merchant codes</h3><small>Only enter codes verified by management. Blank disables payment.</small><label>MTN MoMo<input id=mtn inputmode=numeric></label><label>Airtel Money<input id=airtel inputmode=numeric></label><button class="full dark" id=codes>Save codes for '+shop+'</button>')
  $('add').onclick=run(async()=>{
  const email=$('email').value.trim().toLowerCase()
  if(!email||!$('email').checkValidity()||email.includes('/')||email===auth.currentUser.email)return alert('Enter a valid staff Google email.')
- if(confirm('Grant '+email+' access to '+shop+'?')){await setDoc(ref('staff',email),{branch:shop});manage()}
+ const duty=$('staffRole').value
+ if(confirm('Give '+email+' the '+duty+' role'+(duty==='cashier'?' at '+shop:' for all branches')+'?')){await setDoc(ref('staff',email),{branch:shop,role:duty});manage()}
  })
  modal.querySelectorAll('.revoke').forEach((el,i)=>el.onclick=run(async()=>{if(confirm('Revoke '+staff.docs[i].id+'?')){await deleteDoc(staff.docs[i].ref);manage()}}))
  $('mtn').value=codes.mtn||'';$('airtel').value=codes.airtel||''
@@ -84,13 +94,14 @@ window.report=run(async(all=false)=>{
 window.queueView=run(async()=>{
  const docs=sample?sample[shop].orders.map(r=>({data:()=>r,id:r.id,ref:r})):(await getDocs(query(coll('orders'),orderBy('created','desc'),limit(50)))).docs
  if(!pos)return
- show((sample?'DEMO · ':'')+shop+' pickups','<small>Latest 50 staff-entered pickups · Refresh to sync</small><button class=full onclick="queueView()">Refresh</button>'+(cart&&total?'<button class="full dark" id=hold>Save basket as pickup · '+money(total)+'</button>':'')+docs.map(d=>{let r=d.data();return '<hr><b>'+safe(d.id.slice(0,8))+' · '+money(r.total)+'</b><p>'+r.items.map(safe).join('<br>')+'</p><select class=status>'+['Received','Preparing','Ready','Collected','Cancelled'].map(s=>'<option '+(r.status===s?'selected':'')+' '+(s==='Received'?'disabled':'')+'>'+s+'</option>').join('')+'</select>'}).join(''))
- if($('hold'))$('hold').onclick=run(async()=>{const d=doc(coll('orders'));$('hold').disabled=true;if(sample)sample[shop].orders.unshift({id:d.id.slice(0,6),items:lines(cart),total,status:"Received"});else await setDoc(d,{uid:auth.currentUser.uid,items:lines(cart),total,status:'Received',created:serverTimestamp()});cart=carts[1]={};render();queueView()})
+ show((sample?'DEMO · ':'')+shop+' pickups','<small>Latest 50 staff-entered pickups · Refresh to sync</small><button class=full onclick="queueView()">Refresh</button>'+(cart&&total?'<button class="full dark" id=hold>Save basket as pickup · '+money(total)+'</button>':'')+docs.map((d,n)=>{let r=d.data();return '<hr><b>'+safe(d.id.slice(0,8))+' · '+money(r.total)+'</b><p>'+r.items.map(safe).join('<br>')+'</p><select class=status>'+['Received','Preparing','Ready',...(r.status==='Collected'?['Collected']:[]),'Cancelled'].map(s=>'<option '+(r.status===s?'selected':'')+' '+(s==='Received'?'disabled':'')+'>'+s+'</option>').join('')+'</select>'+(['Collected','Cancelled'].includes(r.status)?(r.sale?'<small>Paid · receipt '+safe(r.sale)+'</small>':''):can('sell')?'<button class="full dark handover" data-n="'+n+'">Take payment & hand over</button>':'')}).join(''))
+ modal.querySelectorAll('.handover').forEach(b=>b.onclick=run(async()=>startHandover(docs[+b.dataset.n])))
+ if($('hold'))$('hold').onclick=run(async()=>{const d=doc(coll('orders'));$('hold').disabled=true;if(sample)sample[shop].orders.unshift({id:d.id.slice(0,6),items:lines(cart),total,rev:priceRev,status:"Received"});else await setDoc(d,{uid:auth.currentUser.uid,items:lines(cart),total,rev:priceRev,status:'Received',created:serverTimestamp()});cart=carts[1]={};render();queueView()})
  modal.querySelectorAll('.status').forEach((el,i)=>{
  el.disabled=['Collected','Cancelled'].includes(docs[i].data().status);const a=document.createElement('button');a.textContent='Print pickup ticket';a.className='full';el.after(a)
  a.onclick=()=>{const r=docs[i].data();show(workspace()+' · Pickup ticket','<h3>'+safe(shop)+'</h3><p>'+safe(docs[i].id)+' · '+safe(r.status)+'</p>'+r.items.map(safe).join('<br>')+'<h3>'+money(r.total)+'</h3><p>Pickup request only · Payment unverified</p><button class=full onclick="print()">Print / Save PDF</button>')}
  })
- modal.querySelectorAll('.status').forEach((el,i)=>el.onchange=run(async()=>{if(el.value==='Cancelled'){if(!admin){alert('Manager approval required.');return queueView()}const reason=prompt('Manager cancellation reason');if(!reason||reason.trim().length<5)return queueView();const update={status:el.value,reason:reason.trim(),approvedBy:actor(),cancelled:serverTimestamp()};if(sample)Object.assign(docs[i].ref,update);else await updateDoc(docs[i].ref,update)}else if(sample)docs[i].ref.status=el.value;else await updateDoc(docs[i].ref,{status:el.value});queueView()}))
+ modal.querySelectorAll('.status').forEach((el,i)=>el.onchange=run(async()=>{if(el.value==='Cancelled'){if(!can('void')){alert('Manager approval required.');return queueView()}const reason=prompt('Manager cancellation reason');if(!reason||reason.trim().length<5)return queueView();const update={status:el.value,reason:reason.trim(),approvedBy:actor(),cancelled:serverTimestamp()};if(sample)Object.assign(docs[i].ref,update);else await updateDoc(docs[i].ref,update)}else if(sample)docs[i].ref.status=el.value;else await updateDoc(docs[i].ref,{status:el.value});queueView()}))
 })
 $('mode').disabled=false
 
@@ -119,7 +130,7 @@ window.flipDemo=run(async()=>{
  const old=sample
  const sites=await getDocs(collection(db,'retailSites'))
  if(!admin||!pos||sample!==old)return
- forgetBooks();sample=null;stockDemo=null;liveData=null;resetSites()
+ forgetBooks();sample=null;stockDemo=null;liveData=null;resetSites();role=ownRole;await loadPrices()
  sites.docs.forEach(x=>enableSite(x.id,x.data().enabled));restoreBranch()
  }
  else{
@@ -128,7 +139,7 @@ window.flipDemo=run(async()=>{
  try{snapshots=await getDocs(collection(db,'managementDemo'))}finally{board.inert=false}
  if(!admin||!pos)return
  if(snapshots.size!==18)return alert('Demo snapshots incomplete.')
- resetSites()
+ resetSites();usePrices(basePrices,0)
  sample=Object.fromEntries(snapshots.docs.map(d=>[d.id,JSON.parse(d.data().payload)]))
  stockDemo=seedInventory(Object.fromEntries(Object.keys(shops).map(b=>[b,sample[b]])),products,kDay)
  for(const v of Object.values(sample))for(const r of v.sales){
@@ -170,6 +181,23 @@ function warn(msg){const e=Error(msg);e.inventory=true;throw e}
 function take(s,basket){
  try{return deduct(s,basket,kDay(),products)}catch(e){warn(e.message)}
 }
+// Prices. Version 0 is the list built into the app. Later versions live in Firestore.
+const basePrices=products.map(x=>x[2])
+let demoPriceLog=[]
+function usePrices(list,rev){products.forEach((x,i)=>x[2]=list[i]);priceRev=rev}
+async function productsAt(rev){
+ if(rev===priceRev)return products
+ const list=rev?(await getDoc(ref('prices',String(rev)))).data()?.p:basePrices
+ if(!list)warn('Price list '+rev+' is unavailable.')
+ return products.map((x,i)=>[x[0],x[1],list[i],...x.slice(3)])
+}
+async function loadPrices(){
+ if(sample)return
+ const now=(await getDoc(ref('catalogue','current'))).data()
+ if(sample||(now?.rev||0)===priceRev)return
+ usePrices(now?.p||basePrices,now?.rev||0);menu();render()
+}
+const openPickup=o=>['Received','Preparing','Ready'].includes(o?.status)
 window.stockCheck=async()=>{
  const b=shop,basket=JSON.stringify(cart)
  try{
@@ -180,10 +208,12 @@ window.stockCheck=async()=>{
 }
 window.saveSale=async (r,selected=cart)=>{
  await periodCheck(kDay());const b=r.shop,basket={...selected}
+ r.rev??=priceRev
+ const priced=await productsAt(r.rev)
  let notices=[]
  const apply=s=>{
   const {ids,cuts}=take(s,basket)
-  const value=saleCost(s,cuts,products)
+  const value=saleCost(s,cuts,priced)
   if(value.gross!==r.total)warn('Price or product mismatch.')
   Object.assign(r,{tax:value.tax,cost:value.cost,treatment:value.treatment})
   notices=Object.keys(basket).filter(i=>statusOf(s,+i).low).map(i=>skuName(+i)+' · '+statusOf(s,+i).available+' left')
@@ -192,24 +222,33 @@ window.saveSale=async (r,selected=cart)=>{
  }
  if(sample){
   const planned=apply(structuredClone(stockDemo[b]))
+  const order=r.order&&sample[b].orders.find(o=>o.id===r.order)
+  if(r.order&&!openPickup(order))warn('This pickup is already closed.')
   demoShiftSale(r);stockDemo[b]=planned
+  if(order)Object.assign(order,{status:'Collected',sale:r.id})
   r.alerts=notices;sample[b].sales.push({...r,day:0,uid:'Demo till',paidAt:{toDate:()=>new Date()}})
   return
  }
  liveData=null
  await runTransaction(db,async tx=>{
   await periodCheck(kDay(),tx);const stock=stockRef(b),s=(await tx.get(stock)).data()||blank()
+  const latest=(await tx.get(ref('catalogue','current'))).data()?.rev||0
+  if(latest!==r.rev&&!(r.captured&&r.rev===latest-1)){const e=Error('Prices were updated. Check the new total and try again.');e.inventory=e.prices=true;throw e}
+  const order=r.order?ref('branches',b,'orders',r.order):null
+  if(order&&!openPickup((await tx.get(order)).data()))warn('This pickup is already closed.')
   const next=apply(s)
-  const parts=proofParts(s,r.cuts,products)
+  const parts=proofParts(s,r.cuts,priced)
   await registerOps.writeSale(tx,b,auth.currentUser.uid,r)
   parts.forEach((part,i)=>tx.set(ref('branches',b,'sales',r.id,'proof',String(i)),{...part,created:serverTimestamp()}))
   tx.set(stock,{...next,updated:serverTimestamp()})
   tx.set(ref('branches',b,'sales',r.id),{...r,uid:auth.currentUser.uid,paidAt:serverTimestamp()})
- })
+  if(order)tx.update(order,{status:'Collected',sale:r.id})
+ }).catch(async e=>{if(e.prices)await loadPrices();throw e})
  r.alerts=notices
 }
 const shift=async(b,other,action)=>{
  if(!admin||!pos)return
+ need('stock','Managers')
  await periodCheck(kDay());const id=crypto.randomUUID()
  function apply(s,t){
   const event={...action(s,t),id,date:kDay(),recorded:Date.now(),from:b,to:other||''}
@@ -245,10 +284,11 @@ const shift=async(b,other,action)=>{
  }
 }
 const logLine=(e,i)=>'<p class=movement><b>'+safe(e.type)+' · '+e.n+' · '+safe(skuName(e.sku))+'</b><br>'+safe(e.date+' · '+e.from+(e.to?' → '+e.to:'')+' · '+e.code)+'</p><button class=note data-note="'+i+'">Print document</button>'
-const inventoryButtons=(b,i)=>admin?'<button onclick="stockEdit(\''+b+'\','+i+')">Manage</button>':''
+const inventoryButtons=(b,i)=>can('stock')?'<button onclick="stockEdit(\''+b+'\','+i+')">Manage</button>':''
 const options=(arr)=>arr.map(([id,text])=>'<option value="'+safe(id)+'">'+safe(text)+'</option>').join('')
 window.stockEdit=run(async(b,i)=>{
  if(!pos||!admin)return
+ need('stock','Managers')
  const s=await readStock(b),d=statusOf(s,i)
  const choices=d.lots.map(k=>[k,s.lots[k].code+' · '+s.qty[k]+' packs · '+s.lots[k].expiry])
  const valid=choices.filter(([k])=>s.lots[k].expiry>=kDay())
@@ -316,7 +356,7 @@ function donut(rows,total){
  return '<div class=split><div class=ring style="background:'+(total?'conic-gradient('+segments.join(',')+')':'#e6eaf4')+'"><div class=ringText>'+rows.length.toLocaleString('en-US')+' sales</div></div><div class=legend>'+legend.join('')+'</div></div>'
 }
 import {methods,sum,average,eat,nextDate,niceDate,calculate,journal,itemsOf} from './analytics.mjs'
-let state,source,stocks,requestId=0
+let state,source,stocks,requestId=0,waiting=0
 const baseSites=Object.keys(shops),keys=baseSites.slice(),suspended=new Set()
 function resetSites(){
  for(const name of keys)if(!baseSites.includes(name))delete shops[name]
@@ -362,8 +402,9 @@ window.dashboard=run(async(refresh=false)=>{
  if(token!==requestId||!pos||!admin||sample)return
  liveData={key,data:Object.fromEntries(pairs)}
  }
- const map=await stockMap(keys)
+ const map=await stockMap(keys),queue=(await approvalList()).filter(a=>a.state==='Pending').length
  if(token!==requestId||!pos||!admin||board.hidden)return
+ waiting=queue
  source=sample||liveData.data
  opInventory=map
  stocks=Object.fromEntries(keys.map(b=>[b,rowsOf(map,[b])]))
@@ -387,13 +428,14 @@ async function openOperations(){
   if(!valid())return
   rev=last?.rev||0
   records=last?JSON.parse(last.payload):[]
+  records=[...(await getDocs(collection(db,'deposits'))).docs.map(d=>asDeposit(d.data())),...records]
  }
  if(!valid())return
  const save=async (next,site)=>{
   if(!valid()||!board.querySelector('#ops'))throw Error('Reopen Operations.')
   if(opened!==kDay())throw Error('The business date changed. Refresh the dashboard.')
   if(snapshot){simulations.set(snapshot,next);if(site)enableSite(site.name,site.enabled);return}
-  const payload=JSON.stringify(next)
+  const payload=JSON.stringify(next.filter(x=>!x.banked))
   if(new TextEncoder().encode(payload).length>480000)throw Error('Pilot capacity reached. Export operations and arrange archival before adding more records.')
   await runTransaction(db,async tx=>{
    const last=(await tx.get(target)).data()
@@ -405,7 +447,7 @@ async function openOperations(){
   if(site)enableSite(site.name,site.enabled)
  }
  branch.disabled=true
- operations({root:board,names:keys.slice(),suspended,products,source,map:opInventory,from:state.from,to:state.to,today:kDay(),demo:!!snapshot,mode:workspace(),branch:state.branch,records,valid,save,show,coa,
+ operations({root:board,names:keys.slice(),suspended,products,source,map:opInventory,from:state.from,to:state.to,today:kDay(),demo:!!snapshot,mode:workspace(),branch:state.branch,records,valid,save,show,coa,can,me:actor,deposits:depositDesk,
   exportFile:(name,rows)=>csvFile(name,rows,{from:state.from,to:state.to}),
   journal:r=>post(saleEvent(r)),stock:async (name,r)=>{
    await stockEdit(name,r.sku)
@@ -446,8 +488,8 @@ function paint(){
  return '<span style="background:rgba('+['42,103,205','255,186,38','222,25,63'][i]+','+(n?0.09+0.36*Math.min(1,n/[650,100,5][i]):0.03)+')">'+n+'</span>'
  }).join('')+'</button>').join('')
  const productBars=units.map((n,i)=>[i,n]).filter(x=>x[1]).sort((a,b)=>b[1]-a[1]).map(([i,n])=>'<button class="sku '+(f.product===String(i)?'picked':'')+'" data-product="'+i+'"><div class=row>'+safe(skuName(i))+'<b class=push>'+n+'</b></div><div class=meter><i style="width:'+100*n/Math.max(...units,1)+'%"></i></div></button>').join('')
- board.innerHTML=`<div class="row tools"><h1>Sales overview</h1><button class=dark id=opsLaunch>Retail operations</button><button class=push id=toggleSpace>${sample?'Switch to live':'Open demo'}</button><button class=dark id=toTill>Open ${f.branch||shop} till →</button></div>
- <div class="row tools"><b class=label>${workspace()} · ${sample?'Simulated figures':'Recorded sales'}</b><button id=reset>Reset filters</button><button id=refresh>Refresh</button><button id=export>Export CSV</button><button id=docs>Receipts & journal</button><button class=dark id=books>Accounting</button></div>
+ board.innerHTML=`<div class="row tools"><h1>Sales overview</h1><button class=dark id=opsLaunch>Retail operations</button><button class=push id=toggleSpace>${sample?'Switch to live':'Open demo'}</button>${can('sell')?'<button class=dark id=toTill>Open '+(f.branch||shop)+' till →</button>':''}</div>
+ <div class="row tools"><b class=label>${workspace()} · ${sample?'Simulated figures':'Recorded sales'}</b>${sample?'<label class=persona>View as <select id=persona>'+options([['owner','Owner'],['manager','Manager'],['finance','Finance']])+'</select></label>':''}<button id=reset>Reset filters</button><button id=refresh>Refresh</button><button id=export>Export CSV</button><button id=docs>Receipts & journal</button>${can('prices')?'<button id=priceList>Prices</button>':''}<button id=approvals>Approvals${waiting?' · '+waiting:''}</button><button class=dark id=books>Accounting</button></div>
  <div class=filters>${select('scope','Branch',[['','All '+keys.length+' branches'],...keys.map(b=>[b,b])])}${select('compare','Compare with',[['','Select second branch'],...keys.filter(b=>b!==f.branch).map(b=>[b,b])])}<label>From · EAT<input id=from type=date value="${f.from}" max="${kDay()}"></label><label>Through · EAT<input id=to type=date value="${f.to}" max="${kDay()}"></label><button id=apply class=dark>Apply dates</button><button id=today>Today</button><button id=week>Last 7 days</button></div>
  <div class=chips>${chips||'<small>Select a chart, card or branch to filter. Select again to clear.</small>'}</div>
  ${sample?'<small>Sample dates · '+niceDate(kDay(6))+' to '+niceDate(kDay())+'</small>':''}
@@ -459,6 +501,9 @@ function paint(){
  ${area('Branch ranking','All branches · Other filters applied',rank.map(([b,n],i)=>'<button data-branch="'+b+'" class="ranking '+([f.branch,f.other].includes(b)?'chosen':'')+'"><div class=row>'+(i+1)+'. '+b+'<b class=push>'+money(n)+'</b></div><div class=meter><i style="width:'+100*n/Math.max(1,rank[0][1])+'%"></i></div></button>').join(''))}</div>`
  const choose=b=>{f.branch=f.branch===b&&!f.other?'':b;f.other='';paint()}
  $('opsLaunch').onclick=run(openOperations)
+ if($('persona')){$('persona').value=role;$('persona').onchange=e=>{role=e.target.value;paint()}}
+ if($('priceList'))$('priceList').onclick=()=>priceDesk()
+ $('approvals').onclick=()=>approvalDesk()
  branchHeader(f.branch);$('scope').value=f.branch;$('compare').value=f.other
  $('scope').onchange=e=>{f.other='';set('branch',e.target.value)}
  $('compare').onchange=e=>{const b=e.target.value;if(!f.branch&&b)f.branch=shop!==b?shop:keys.find(x=>x!==b);set('other',b)}
@@ -468,7 +513,7 @@ function paint(){
  $('reset').onclick=()=>{state=resetFilters();dashboard()}
  $('refresh').onclick=()=>dashboard(true)
  $('toggleSpace').onclick=()=>flipDemo()
- $('toTill').onclick=()=>openTill(f.branch||shop)
+ if($('toTill'))$('toTill').onclick=()=>openTill(f.branch||shop)
  $('manageStock').onclick=()=>inventory(f.branch,f.stock&&f.stock!=='available'?f.stock:'all')
  $('moves').onclick=()=>inventory(f.branch,'moves')
  bind('[data-clear]',e=>{const k=e.dataset.clear;if(k==='branch')f.other='';set(k,resetFilters()[k])})
@@ -505,7 +550,7 @@ const accounts=Object.keys(coa).map(Number)
 const currencyCodes=[1000,1010,1020,1030,1040]
 const expenses=accounts.filter(n=>n>=6000&&n!==6060)
 const bookTabs=['Overview','Period locks','Audit trail','Income statement','Balance sheet','Changes in equity','Cash flow','Trial balance','General ledger','Chart of accounts','Inventory value','Suppliers','Expenses','Reconciliation','VAT & EFRIS','Documents']
-function forgetBooks(){closed="";periodLog=[];otherLog=[];auditRows=[];demoRecs=[];bookVersion++;books=[];bookInv={};bookChecks=[];simEvents=[];bookUI={}}
+function forgetBooks(){demoApprovals=[];demoPriceLog=[];closed="";periodLog=[];otherLog=[];auditRows=[];demoRecs=[];bookVersion++;books=[];bookInv={};bookChecks=[];simEvents=[];bookUI={}}
 function getBooksSelection(){return bookUI.branch?[bookUI.branch]:keys}
 function table(headers,rows){
  const first=rows[rows.length-1]||[],total=/^(Total|Net revenue|Gross profit|Operating result|Closing|Liabilities and equity|Net cash)/
@@ -662,8 +707,8 @@ function renderBooks(){
   note='Select a row to open the supporting document.';paginate=true
  }
  const start=paginate?u.page*40:0,visible=paginate?allRows.slice(start,start+40):allRows
- board.innerHTML=`<div class="row tools"><h1>Accounting</h1><b class=label>${workspace()} · UGX</b><button class=push id=backSales>Sales dashboard</button><button id=refreshBooks>Refresh</button><button class=dark id=postBook>New entry</button></div>
- <div class=filters><label>Branch<select id=bookBranch>${options([['','All '+keys.length+' branches'],...keys.map(b=>[b,b])])}</select></label><label>From<input type=date id=startBooks value="${u.from}"></label><label>Through<input type=date id=endBooks value="${u.to}" max="${kDay()}"></label><button id=datesBook>Apply dates</button><button id=buy>Receive stock</button></div>
+ board.innerHTML=`<div class="row tools"><h1>Accounting</h1><b class=label>${workspace()} · UGX</b><button class=push id=backSales>Sales dashboard</button><button id=refreshBooks>Refresh</button>${can('books')?'<button class=dark id=postBook>New entry</button>':''}</div>
+ <div class=filters><label>Branch<select id=bookBranch>${options([['','All '+keys.length+' branches'],...keys.map(b=>[b,b])])}</select></label><label>From<input type=date id=startBooks value="${u.from}"></label><label>Through<input type=date id=endBooks value="${u.to}" max="${kDay()}"></label><button id=datesBook>Apply dates</button>${can('stock')?'<button id=buy>Receive stock</button>':''}</div>
  <p id=lockState>All branches · ${closed?'Locked through '+safe(closed)+' inclusive':'No closed period'}</p><div class=bookTabs>${tabs()}</div>
  <section class=bookPaper><div class="row tools"><h2>${heading}</h2><button class=push id=csvBook>Export CSV</button><button id=printBook>Print / PDF</button></div>
  <small>Biyinzika Retail Intelligence · ${workspace()} · ${u.branch||'All branches'} · ${u.from} to ${u.to} · UGX</small>${top}<p>${safe(note)}</p>
@@ -678,13 +723,14 @@ function renderBooks(){
  branchHeader(u.branch);$('bookBranch').value=u.branch;$('bookBranch').onchange=e=>{u.branch=e.target.value;rerender()}
  $('datesBook').onclick=()=>{const a=$('startBooks').value,b=$('endBooks').value;if(!a||!b||a>b||b>kDay())return alert('Check the date range.');u.from=a;u.to=b;rerender()}
  board.querySelectorAll('[data-report]').forEach(el=>el.onclick=()=>{u.tab=el.dataset.report;rerender()})
- $('postBook').onclick=()=>newEntry('Expense')
- $('buy').onclick=()=>inventory(u.branch||shop)
+ if($('postBook'))$('postBook').onclick=()=>newEntry('Expense')
+ if($('buy'))$('buy').onclick=()=>inventory(u.branch||shop)
  $('refreshBooks').onclick=run(loadBooks)
  $('csvBook').onclick=()=>csvFile(heading,[headers,...allRows],u)
  $('printBook').onclick=()=>{const target=$('bookTable');target.innerHTML=table(headers,allRows);document.body.classList.add('printing');try{print()}finally{document.body.classList.remove('printing');renderBooks()}}
  if($('glCode'))$('glCode').onchange=e=>{u.a=+e.target.value;rerender()}
  if($('reconcile')){
+ $('reconcile').hidden=!can('books')
  $('reconcile').onclick=()=>newEntry('Reconcile')
  $('matchLines').onclick=()=>matchStatement(f.ledger.filter(l=>l.a===u.a),u)
  }
@@ -700,7 +746,7 @@ function support(e){
  show(workspace()+' · '+(e.type==='Sale'?'Sales invoice':safe(e.type)),'<h3>Pearl Chicken · '+safe(e.b)+'</h3><p>'+safe([e.date,e.id,e.party,e.ref,e.memo,e.to].filter(Boolean).join(' · '))+'</p>'+(e.items||[]).map(safe).join('<br>')+'<p>VAT '+money(e.vat||0)+' · Total '+money(limitsOf(e))+'</p>'+table(['Branch','Account','Dr','Cr'],entry.map(l=>[l.b,coa[l.a],Math.max(0,l.v),Math.max(0,-l.v)]))+'<small>Internal record only · Not a URA fiscal document</small><button class="full dark" onclick="print()">Print / PDF</button>')
 }
 function newEntry(initial){
- if(!pos||!admin)return
+ if(!pos||!can('books'))return
  const input=(id,title,type='text',val='')=>'<label>'+title+'<input id="'+id+'" type="'+type+'" maxlength=100 value="'+val+'"></label>'
  const select=(id,title,values)=>'<label>'+title+'<select id="'+id+'">'+options(values)+'</select></label>'
  const account=(id,title,codes)=>select(id,title,codes.map(c=>[c,coa[c]]))
@@ -746,6 +792,10 @@ function newEntry(initial){
   }
  }
  try{await periodCheck(date)}catch(err){return alert(err.message)}
+ if(t==='Credit note'){
+  if(date!==kDay())return alert('Refund requests are dated today.')
+  return run(()=>requestApproval({type:'Credit note',b,link:original.id,amount,account,memo}))()
+ }
  const lines=t==='Reconcile'?[]:post(e)
  if(t==='Reconcile'){e.ref=memo;e.balance=statements(books,[b],date,date).end[account]}
  if(!confirm(workspace()+' · '+t+' · '+b+' · '+date+'\n'+memo+'\n'+(lines.length?lines.map(l=>(l.v>0?'Dr ':'Cr ')+coa[l.a]+' '+money(Math.abs(l.v))).join('\n'):'Statement less books '+money(amount-e.balance))))return
@@ -804,7 +854,7 @@ async function periodCheck(date,tx){
  const cutoff=sample?closed:((await (tx?tx.get(lockRef()):getDoc(lockRef()))).data()?.after||'')
  try{requireOpen(date,cutoff,kDay())}catch(e){warn(e.message)}
 }
-const actor=()=>auth.currentUser?.uid||'demo'
+const actor=()=>sample?'demo-'+role:auth.currentUser?.uid||'demo'
 function branchHeader(value){
  branch.innerHTML=options([['','All '+keys.length+' branches'],...keys.map(x=>[x,x])])
  branch.disabled=false;branch.value=value;branch.title='Select branch'
@@ -823,6 +873,8 @@ async function adjustPeriod(){
  const next=$('closeDate').value,why=$('reason').value,old=closed
  let change
  try{change=periodChange(old,next,why,kDay())}catch(e){return alert(e.message)}
+ if(change.type==='Reopen')return requestApproval({type:'Reopen',before:change.before,after:change.after,memo:change.reason})
+ need('books','Finance')
  if(!confirm(workspace()+' · '+change.type+' across all '+keys.length+' branches. New locked-through date: '+(next||'none')+'. '+why))return
  const id=crypto.randomUUID()
  const record={...change,id,uid:actor()}
@@ -872,7 +924,7 @@ const refreshTill=()=>{if(onTill())render()}
 async function resumeTill(){
  if(!onTill()||sample||!navigator.onLine)return
  const key=sessionKey(),b=shop,u=actor()
- const [doc,s,codes]=await Promise.all([getDoc(registerOps.current(b,u)),readStock(b),getDocs(collection(db,'barcodes'))])
+ const [,doc,s,codes]=await Promise.all([loadPrices(),getDoc(registerOps.current(b,u)),readStock(b),getDocs(collection(db,'barcodes'))])
  if(!onTill()||key!==sessionKey())return
  codesMap=Object.fromEntries(codes.docs.map(x=>[x.id,x.data().sku]))
  if(doc.exists())active.set(key,{s:doc.data(),snapshot:s})
@@ -893,13 +945,14 @@ window.registerView=localError(async()=>{
  const s=here()?.s,q=jobs()
  show(workspace()+' · '+b+' register',(s?'<p>Shift '+safe(s.id.slice(0,8))+' · '+s.count+' receipts</p><p>Float '+money(s.float)+' · Cash sales '+money(s.cash)+'</p><b>Expected before payouts '+money(s.cash+s.float)+'</b><p>Use a separate payout drawer for refunds.</p>':'<p>Open a shift online to cache current stock for this session.</p>')+
  (q.length?'<h3>'+q.length+' pending cash sales</h3>'+q.map(j=>'<p>'+safe(j.r.id)+' · '+money(j.r.total)+' · '+safe(j.error||'Waiting for sync')+'</p>').join('')+tool('retrySync','Retry sync')+tool('exportQueue','Download pending records'):'')+
- '<label>'+(s?'Cash counted including float':'Opening float')+' · UGX<input id=drawerCash type=number min=0></label>'+tool('toggleTill',s?'Review & close shift':'Open shift')+tool('shiftHistory','Previous closes')+tool('scanSetup','Barcode directory')+tool('perks','Loyalty balance')+tool('hardware','Printer & cash drawer')+(admin?tool('refundDesk','Manager refunds & voids'):''))
+ '<label>'+(s?'Cash counted including float':'Opening float')+' · UGX<input id=drawerCash type=number min=0></label>'+tool('toggleTill',s?'Review & close shift':'Open shift')+tool('shiftHistory','Previous closes')+tool('scanSetup','Barcode directory')+tool('perks','Loyalty balance')+tool('hardware','Printer & cash drawer')+(admin?tool('refundDesk','Refund requests & voids'):''))
  if(q.length){
   bind('retrySync',async()=>{await syncSales();await registerView()})
   bind('exportQueue',()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(q)],{type:'application/json'}));a.download='pending-'+b+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)})
  }
  bind('toggleTill',async()=>{
   if(key!==sessionKey()||!onTill())return
+  need('sell','Selling staff')
   const amount=fieldMoney('drawerCash')
   if(!sample&&!navigator.onLine)throw Error('Reconnect to open or close.')
   if(s&&(total||jobs().length||syncing))throw Error('Complete the basket and sync pending receipts before closing.')
@@ -964,6 +1017,7 @@ window.addEventListener('online',reconnect)
 window.addEventListener('offline',refreshTill)
 setInterval(()=>{if(onTill()&&jobs().length&&!document.hidden)syncSales().catch(()=>{})},60000)
 window.checkTill=localError(async()=>{
+ need('sell','Selling staff')
  if(suspended.has(shop))throw Error('Sales suspended at this location.')
  if(!sample&&!here()&&navigator.onLine)await resumeTill()
  if(!here()){await window.registerView();return false}
@@ -971,6 +1025,17 @@ window.checkTill=localError(async()=>{
  if(!sample&&!navigator.onLine){offlinePlan(cart);return true}
  return stockCheck()
 })
+let pickup=null
+function startHandover(d){
+ need('sell','Selling staff')
+ const r=d.data(),basket={}
+ for(const {q,i} of itemsOf(r,products)){if(i<0||!q)warn('This pickup has an item that is no longer in the catalogue. Cancel it and sell the packs directly.');basket[i]=(basket[i]||0)+q}
+ if(total&&!confirm('Replace the current basket with this pickup?'))return
+ cart=carts[1]=basket;pickup={id:d.id,b:shop,total:r.total,rev:r.rev||0}
+ modal.close();render()
+ if(total!==r.total)alert('Prices changed since this pickup was taken. It was '+money(r.total)+' and is now '+money(total)+'.')
+ if(innerWidth<=830)$('basket').classList.add('open')
+}
 window.paymentFields=()=>{
  const offline=!navigator.onLine&&!sample
  $('method').insertAdjacentHTML('afterend','<div id=verifyPay></div>')
@@ -999,6 +1064,11 @@ window.finishTill=async (r,counter=false)=>{
  const state=here(),scope=sessionKey(),basket={...cart}
  if(!state)warn('Open the shift before checkout.')
  r.shift=state.s.id
+ if(pickup){
+  if(!sample&&!navigator.onLine)warn('Reconnect to hand over a pickup.')
+  if(pickup.rev===priceRev&&r.total<pickup.total)warn('The basket is worth less than pickup '+pickup.id.slice(0,8)+'. Restore it, or have a manager cancel the pickup.')
+  r.order=pickup.id
+ }
  if(networks.includes(r.method)){
   if(!$('checkedPay')?.checked)warn('Verify the network payment first.')
   try{r.paymentRef=codeOf($('payRef').value)}catch(e){warn(e.message)}
@@ -1011,7 +1081,7 @@ window.finishTill=async (r,counter=false)=>{
  if(!sample&&!navigator.onLine){
   if(r.method!=='Cash'||r.member||(!counter&&!$('member').dataset.offline))warn('Reopen checkout offline for a cash sale without loyalty.')
   const value=offlinePlan(basket)
-  r.captured=dayValue(kDay())
+  r.captured=dayValue(kDay());r.rev=priceRev
   try{localStorage.setItem(queuePrefix()+r.id,JSON.stringify({time:Date.now(),r,basket}))}catch{warn('Local storage unavailable. Do not accept this payment.')}
   Object.assign(r,{provisional:true,tax:value.tax,treatment:value.treatment})
   return
@@ -1058,9 +1128,9 @@ let practiceMap={}
 function barcodeDesk(){
  const map=sample?practiceMap:codesMap
  show('Barcode directory','<p>Keyboard scanner · Scan a code followed by Enter in the till scan box. Internal codes PC001–PC019 always work. Use printed pack codes after manager mapping.</p>'+
- (admin?'<label>Pack barcode<input id=ean></label><label>Product<select id=bindSku>'+options(products.map((_,i)=>[i,skuName(i)]))+'</select></label>'+tool('mapSku',sample?'Map for demo':'Map across 18 branches'):'')+
+ (can('stock')?'<label>Pack barcode<input id=ean></label><label>Product<select id=bindSku>'+options(products.map((_,i)=>[i,skuName(i)]))+'</select></label>'+tool('mapSku',sample?'Map for demo':'Map across 18 branches'):'')+
  products.map((_,i)=>'<p><b>PC'+String(i+1).padStart(3,'0')+'</b> · '+safe(skuName(i))+'<br>'+Object.keys(map).filter(k=>map[k]===i).map(safe).join(', ')+'</p>').join(''))
- if(admin)bind('mapSku',async()=>{
+ if(can('stock'))bind('mapSku',async()=>{
   const k=codeOf($('ean').value),sku=Number($('bindSku').value)
   if(/^PC[0-9]{3}$/.test(k))throw Error('Reserved internal code.')
   if(!confirm(workspace()+' · Link '+k+' to '+skuName(sku)+' for all branches?'))return
@@ -1099,9 +1169,9 @@ window.printSlip=()=>{
 }
 function corrections(){
  if(!admin)return
- show(workspace()+' · Manager approval','<p>Cancel unpaid pickups through Pickup queue → Cancelled. Use a credit note for paid sales. Refund externally from a separate payout fund. No stock is returned automatically.</p><label>Reason<input maxlength=70 id=why></label>'+
- (total?tool('voidSale','Void unpaid basket · '+money(total)):'')+'<hr><label>Paid receipt ID<input id=refundId></label>'+tool('refundSale','Review full refund')+tool('voidHistory','Void history'))
- if(total)bind('voidSale',async()=>{
+ show(workspace()+' · Manager approval','<p>A refund needs two people: one asks here, and finance or the owner approves it. Pay it from a separate payout fund. No stock is returned automatically. Cancel unpaid pickups in the Pickup queue.</p><label>Reason<input maxlength=70 id=why></label>'+
+ (total&&can('void')?tool('voidSale','Void unpaid basket · '+money(total)):'')+'<hr><label>Paid receipt ID<input id=refundId></label>'+tool('refundSale','Request full refund')+tool('voidHistory','Void history'))
+ if(total&&can('void'))bind('voidSale',async()=>{
   const reason=$('why').value.trim()
   if(reason.length<5)throw Error('Give a reason of five or more characters.')
   if(!confirm(workspace()+' · Void unpaid '+money(total)+'?'))return
@@ -1119,24 +1189,12 @@ function corrections(){
   if(!id||memo.length<5)throw Error('Enter receipt ID and reason (at least five characters).')
   const sale=sample?sample[b].sales.find(r=>r.id===id):(await getDoc(ref('branches',b,'sales',id))).data()
   if(!sale||key!==sessionKey())throw Error('Receipt not found at this branch.')
-  const e={type:'Credit note',id:uuid(),b,date:kDay(),day:dayValue(kDay()),amount:sale.total,account:wallets[sale.method],memo,link:id,ref:id,party:'',vat:sale.tax||0,treatment:sale.treatment||'Review'}
-  post(e);await periodCheck(e.date)
-  if(!confirm(workspace()+' · Approve full credit '+money(e.amount)+' via '+sale.method+' for '+id+'? No funds will move automatically.'))return
-  $('refundSale').disabled=true
-  if(sample){
-   if(simEvents.some(x=>x.type==='Credit note'&&x.b===b&&(x.link===id||x.ref===id)))throw Error('Already credited. Check Documents.')
-   simEvents.push(stamp(e))
-  }else await runTransaction(db,async tx=>{
-   await periodCheck(e.date,tx)
-   const guard=ref('financeControl','paid-'+id)
-   if((await tx.get(guard)).exists())throw Error('Already credited. Check Documents.')
-   tx.set(guard,{value:e.amount,vat:e.vat,id:e.id})
-   tx.set(ref('finance',e.id),{...e,uid:actor(),created:serverTimestamp()})
-  })
-  show('Credit note recorded','<p>'+safe(e.id)+' · '+money(e.amount)+'</p><p>Confirm the external refund once. Check Accounting → Documents.</p>')
+  await requestApproval({type:'Credit note',b,link:id,amount:sale.total,account:wallets[sale.method],memo})
  })
 }
 window.tillPanel=()=>{
+ if(!total||pickup?.b!==shop)pickup=null
+ $('locationText').innerHTML=safe('Till · '+shop)+(pickup?'<br><b class=pickupTag>Pickup '+safe(pickup.id.slice(0,8))+' · hands over when paid</b>':'')
  const s=here()?.s,n=jobs().length
  $('checkout').textContent=!s?'Open or resume shift':sample?'Simulate payment':navigator.onLine?'Take payment':'Queue cash sale'
  $('checkout').disabled=s?!total:false
@@ -1151,6 +1209,7 @@ let tender='',tenderFor=-1,selling=false,lastSale=null
 const notes=n=>[...new Set([n,...[1000,5000,10000,20000,50000,100000].map(x=>Math.ceil(n/x)*x)])].slice(0,6)
 function cashDesk(shift){
  $('cashDesk')?.remove();$('checkout').hidden=false
+ if(!can('sell')){$('checkout').disabled=true;$('checkout').textContent='Finance does not sell';return}
  if(!shift)return
  if(total!==tenderFor){tender='';tenderFor=total}
  if(!total){
@@ -1192,5 +1251,142 @@ const sellForCash=localError(async paid=>{
   if(sold&&matchMedia('(min-width:831px)').matches)$('scanBox').focus()
  }
 })
+
+// Two-person approvals: refunds and reopening a closed period.
+let demoApprovals=[]
+const approvalList=async()=>sample?demoApprovals.slice():(await getDocs(query(collection(db,'approvals'),orderBy('created','desc'),limit(60)))).docs.map(d=>d.data())
+const whenOf=x=>x?.toDate?.().toLocaleString('en-GB',{timeZone:'Africa/Kampala'})||x||''
+async function requestApproval(o){
+ if(o.memo.trim().length<5)warn('Give a reason of five or more characters.')
+ if((await approvalList()).some(a=>a.state==='Pending'&&a.type===o.type&&a.link===o.link))warn('A request for this is already waiting for approval.')
+ if(o.link){
+  const {left}=await creditLeft(o)
+  if(o.amount>left)warn(left?'Only '+money(left)+' of this receipt can still be refunded.':'Already credited. Check Documents.')
+ }
+ const text=o.type==='Reopen'?'Reopen the books'+(o.after?' after '+o.after:' completely'):'Refund '+money(o.amount)+' on receipt '+o.link
+ if(!confirm(workspace()+' · Ask for approval: '+text+'?'))return
+ const a={...o,memo:o.memo.trim(),id:uuid(),state:'Pending',uid:actor(),name:sample?role:auth.currentUser.email||role}
+ if(sample)demoApprovals.unshift({...a,created:new Date().toISOString()})
+ else await setDoc(ref('approvals',a.id),{...a,created:serverTimestamp()})
+ show('Request sent','<p>'+safe(text)+'</p><p>'+(sample?'Switch “View as” on the dashboard to Finance, then open Approvals.':'Another person with the finance or owner role must approve it. Do not pay anything out before then.')+'</p>')
+}
+async function creditLeft(o){
+ if(sample){
+  const sale=sample[o.b].sales.find(x=>x.id===o.link)
+  if(!sale)warn('Receipt not found.')
+  const past=simEvents.filter(x=>x.type==='Credit note'&&x.b===o.b&&(x.link===o.link||x.ref===o.link)),paid=plus(past,x=>x.amount),vatPaid=plus(past,x=>x.vat||0)
+  return {sale,paid,vatPaid,left:sale.total-paid}
+ }
+ const [sale,guard]=await Promise.all([getDoc(ref('branches',o.b,'sales',o.link)),getDoc(ref('financeControl','paid-'+o.link))])
+ if(!sale.exists())warn('Receipt not found.')
+ const paid=guard.data()?.value||0
+ return {sale:sale.data(),paid,vatPaid:guard.data()?.vat||0,left:sale.data().total-paid}
+}
+async function decide(a,ok){
+ if(ok){
+  need('approve','Finance or the owner')
+  if(a.uid===actor())warn('You asked for this. A different person must approve it.')
+ }
+ const stampOf={state:ok?'Approved':'Rejected',by:actor()}
+ if(!ok){
+  if(!confirm(workspace()+' · Reject this request?'))return
+  if(sample)Object.assign(demoApprovals.find(x=>x.id===a.id),stampOf,{at:new Date().toISOString()})
+  else await updateDoc(ref('approvals',a.id),{...stampOf,at:serverTimestamp()})
+  return approvalDesk()
+ }
+ if(a.type==='Reopen'){
+  const change=periodChange(sample?closed:(await getDoc(lockRef())).data()?.after||'',a.after,a.memo,kDay())
+  if(change.type!=='Reopen')throw Error('The lock date changed. Reject this and ask again.')
+  if(!confirm(workspace()+' · Approve reopening for all branches?'))return
+  const record={...change,id:a.id,uid:actor()}
+  if(sample){periodLog.unshift({...record,at:new Date().toISOString()});closed=a.after}
+  else await runTransaction(db,async tx=>{
+   if(((await tx.get(lockRef())).data()?.after||'')!==change.before)throw Error('Cutoff changed. Refresh first.')
+   const entry={...record,created:serverTimestamp()}
+   tx.set(lockRef(),entry);tx.set(ref('periodHistory',a.id),entry)
+   tx.update(ref('approvals',a.id),{...stampOf,at:serverTimestamp()})
+  })
+ }else{
+  const {sale,paid,vatPaid,left}=await creditLeft(a)
+  if(a.amount>left)throw Error('This receipt has already been credited.')
+  const e={type:'Credit note',id:a.id,b:a.b,date:kDay(),day:dayValue(kDay()),amount:a.amount,account:a.account,memo:a.memo.slice(0,100),link:a.link,ref:a.link,party:'',vat:Math.round(((sale.tax||0)-vatPaid)*a.amount/left),treatment:sale.treatment||'Review',requestedBy:a.uid}
+  post(e);await periodCheck(e.date)
+  if(!confirm(workspace()+' · Approve refund of '+money(a.amount)+' for '+a.link+'? No money moves automatically.'))return
+  if(sample)simEvents.push(stamp(e))
+  else await runTransaction(db,async tx=>{
+   await periodCheck(e.date,tx)
+   const guard=ref('financeControl','paid-'+a.link)
+   if(((await tx.get(guard)).data()?.value||0)!==paid)throw Error('Balance changed. Refresh first.')
+   tx.set(guard,{value:paid+a.amount,vat:vatPaid+e.vat,id:e.id})
+   tx.set(ref('finance',e.id),{...e,uid:actor(),created:serverTimestamp()})
+   tx.update(ref('approvals',a.id),{...stampOf,at:serverTimestamp()})
+  })
+ }
+ if(sample)Object.assign(demoApprovals.find(x=>x.id===a.id),stampOf,{at:new Date().toISOString()})
+ await approvalDesk()
+}
+const approvalDesk=localError(async()=>{
+ if(!admin||!pos)return
+ const list=await approvalList(),open=list.filter(a=>a.state==='Pending')
+ waiting=open.length
+ if($('approvals'))$('approvals').textContent='Approvals'+(waiting?' · '+waiting:'')
+ const words=a=>a.type==='Reopen'?'Reopen the books'+(a.after?' after '+a.after:' completely'):a.b+' · Refund '+money(a.amount)+' · '+a.link
+ show(workspace()+' · Approvals','<p>Whoever asks cannot approve. You are signed in as <b>'+safe(role)+'</b>.</p>'+
+ (open.map((a,i)=>{const mine=a.uid===actor(),blocked=mine||!can('approve');return '<div class=approval><b>'+safe(words(a))+'</b><p>'+safe(a.memo)+'<br>Asked by '+safe(a.name||a.uid)+' · '+safe(whenOf(a.created))+'</p><div class=row><button class=dark data-yes="'+i+'" '+(blocked?'disabled':'')+'>Approve</button><button data-no="'+i+'">Reject</button>'+(blocked?'<small>'+(mine?'Needs a second person':'Finance or owner approves')+'</small>':'')+'</div></div>'}).join('')||'<p>Nothing is waiting.</p>')+
+ '<h3>Decided</h3>'+(list.filter(a=>a.state!=='Pending').slice(0,20).map(a=>'<p class=movement><b>'+safe(a.state)+' · '+safe(words(a))+'</b><br>'+safe(whenOf(a.at))+'</p>').join('')||'<small>No decisions yet.</small>'))
+ modal.querySelectorAll('[data-yes]').forEach(b=>b.onclick=localError(()=>decide(open[+b.dataset.yes],true)))
+ modal.querySelectorAll('[data-no]').forEach(b=>b.onclick=localError(()=>decide(open[+b.dataset.no],false)))
+})
+window.approvalDesk=approvalDesk
+
+// Bank deposits: a manager records one, a different finance person checks it.
+const asDeposit=d=>({...d,type:'bank',banked:true})
+const depositDesk={
+ async submit(b,o){
+  need('deposit','Managers')
+  const d={id:encodeURIComponent(o.ref.toLowerCase()),b,date:kDay(),value:o.value,ref:o.ref,state:'Submitted',uid:actor()}
+  if(!sample)await runTransaction(db,async tx=>{
+   const k=ref('deposits',d.id)
+   if((await tx.get(k)).exists())throw Error('Deposit reference already recorded.')
+   tx.set(k,{...d,created:serverTimestamp()})
+  })
+  return {...asDeposit(d),id:sample?uuid().slice(0,12):d.id}
+ },
+ async verify(d,evidence){
+  need('approve','Finance or the owner')
+  if(d.uid===actor())throw Error('You recorded this deposit. A different person must verify it.')
+  const change={state:'Verified',evidence,by:actor()}
+  if(!sample&&d.banked)await updateDoc(ref('deposits',d.id),{...change,at:serverTimestamp()})
+  return {...d,...change}
+ }
+}
+
+const priceDesk=localError(async()=>{
+ if(!pos)return
+ need('prices','Managers')
+ if(!sample)await loadPrices()
+ const from=priceRev,log=sample?demoPriceLog.slice():(await getDocs(query(collection(db,'prices'),orderBy('created','desc'),limit(10)))).docs.map(d=>d.data())
+ show(workspace()+' · Prices','<p>One list for every branch and the public shop. Tills use it from their next sale.'+(from?' Now on list '+from+'.':' Now on the built-in list; five prices are still estimates.')+'</p><form id=priceForm><div class=priceRows>'+products.map((x,i)=>'<label><span>'+safe(skuName(i))+(estimate(i)?' <small>Estimated</small>':'')+'</span><input type=number inputmode=numeric min=100 max=10000000 step=1 required value="'+x[2]+'"></label>').join('')+'</div><label>Reason<input id=priceWhy maxlength=180 required placeholder="For example: January price review"></label><button class="full dark">Review changes</button></form><small>Tills that are offline should reconnect and sync before you change prices twice.</small><h3>History</h3>'+(log.map(l=>'<p class=movement><b>List '+l.rev+' · '+safe(l.reason)+'</b><br>'+safe(whenOf(l.created))+'</p>').join('')||'<small>No changes yet.</small>'))
+ $('priceForm').onsubmit=localError(async e=>{
+  e.preventDefault()
+  const list=[...$('priceForm').querySelectorAll('.priceRows input')].map(x=>Number(x.value)),reason=$('priceWhy').value.trim()
+  if(list.some(n=>!Number.isSafeInteger(n)||n<100||n>1e7))throw Error('Use whole UGX from 100 to 10 million.')
+  if(reason.length<5)throw Error('Give a reason of five or more characters.')
+  const diff=products.map((x,i)=>x[2]===list[i]?'':skuName(i)+': '+money(x[2])+' → '+money(list[i])).filter(Boolean)
+  if(!diff.length&&from)throw Error('No price has changed.')
+  if(!confirm(workspace()+' · Publish to all branches?\n'+(diff.join('\n')||'Confirms the current list, including estimates.')))return
+  const rev=from+1
+  if(sample)demoPriceLog.unshift({rev,reason,created:new Date().toISOString()})
+  else await runTransaction(db,async tx=>{
+   const now=ref('catalogue','current')
+   if(((await tx.get(now)).data()?.rev||0)!==from)throw Error('Someone else changed prices. Reopen this screen.')
+   tx.set(ref('prices',String(rev)),{rev,p:list,reason,uid:actor(),created:serverTimestamp()})
+   tx.set(now,{rev,p:list,updated:serverTimestamp()})
+  })
+  usePrices(list,rev);menu();render();await priceDesk()
+ })
+})
+window.priceDesk=priceDesk
+ready.then(()=>{if(db)return loadPrices()}).catch(()=>{})
 
 window.reloadTill=reconnect
