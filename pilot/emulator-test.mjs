@@ -261,7 +261,7 @@ const list=Array.from(products,x=>x[2]),dearer=list.map(n=>n+500)
 for(const who of [u,fin])await deny(publish(who,1,dearer))
 await deny(publish(mgr,2,dearer));await deny(publish(mgr,1,dearer,'list'));await deny(publish(mgr,1,dearer,'pointer'));await deny(publish(mgr,1,dearer.with(3,5)));await deny(publish(mgr,1,dearer.slice(1)))
 dearer[22]=0;await publish(mgr,1,dearer)
-await receiveLot(b,'unpriced',22,3);await assert.rejects(u.sell({22:1},{...receipt(b,22),total:0}))
+await receiveLot(b,'unpriced',22,3);
 assert.equal((await getDoc(client('guest2').ref('catalogue','current'))).data().rev,1)
 await deny(getDoc(client('guest3').ref('prices','1')))
 for(let i=0;i<24;i++)await receiveLot(b,'max'+i,18,2)
@@ -269,6 +269,8 @@ await assert.rejects(u.sell({18:1},{...receipt(b,18),total:list[18]}),/Prices we
 await u.sell({18:1},{...receipt(b,18),total:list[18],rev:0,captured:dayValue(date)})
 await u.loadPrices();assert.equal(u.prices[18][2],dearer[18])
 await assert.rejects(u.sell({18:1},{...receipt(b,18),total:list[18]}),/mismatch/)
+await deny(u.sell({22:1},{...receipt(b,22),total:0}))
+await deny(u.sell({18:1,22:1},{...receipt(b,18),total:dearer[18]}))
 // Largest possible sale: 24 batches, mobile money, loyalty card, pickup and published prices together.
 const big=(await stock(b)).qty,packs=Object.entries(big).filter(([k,n])=>k.startsWith('max')&&n).reduce((n,x)=>n+x[1],0)
 assert.equal(packs,47)
