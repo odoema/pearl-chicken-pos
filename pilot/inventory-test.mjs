@@ -20,5 +20,8 @@ const data=vm.runInNewContext(fs.readFileSync('seed.cjs','utf8').split('if(proce
 const date=i=>new Date(Date.UTC(2026,11,24-i)).toISOString().slice(0,10)
 const stocks=seedInventory(data,products,date)
 const rows=Object.values(stocks).flatMap(s=>Array.from(products,(_,i)=>details(s,i,date(0),date(-3))))
-assert.equal(rows.length,342)
+assert.equal(rows.length,414)
+assert.ok(Object.values(stocks).every(s=>Object.values(s.lots).every(l=>products[l.sku][2]>0)),'unpriced packs hold no demo stock')
+const x=Object.keys(a.lots).find(k=>a.qty[k]>0&&a.lots[k].expiry>=day),free=details(a,0,day,day).available
+a.blocked={[x]:'someone'};assert.ok(details(a,0,day,day).available<free,'recall leaves stock');assert.throws(()=>transfer(a,b,x,1,day),/recall/)
 console.log('Units, low, expiring, expired',rows.reduce((a,r)=>a+r.available,0),rows.filter(r=>r.low).length,rows.reduce((a,r)=>a+r.soon,0),rows.reduce((a,r)=>a+r.expired,0))

@@ -1,10 +1,13 @@
 import {initializeApp} from 'firebase/app'
-import {initializeAuth,GoogleAuthProvider,signInWithPopup,signOut,browserPopupRedirectResolver,inMemoryPersistence} from 'firebase/auth'
+import {initializeAuth,GoogleAuthProvider,signInWithPopup,signOut,browserPopupRedirectResolver,browserLocalPersistence} from 'firebase/auth'
 import {getFirestore,doc,collection,getDoc,getDocs,query,where,orderBy,limit,serverTimestamp,setDoc,deleteDoc,updateDoc} from 'firebase/firestore/lite'
 let auth,db,admin=false,role='',ownRole=''
 const ready=fetch('/__/firebase/init.json').then(r=>r.json()).then(config=>{
+ try{localStorage.pearlConfig=JSON.stringify(config)}catch{}
+ return config
+}).catch(()=>JSON.parse(localStorage.pearlConfig)).then(config=>{
  const app=initializeApp(config)
- auth=initializeAuth(app,{persistence:inMemoryPersistence,popupRedirectResolver:browserPopupRedirectResolver})
+ auth=initializeAuth(app,{persistence:browserLocalPersistence,popupRedirectResolver:browserPopupRedirectResolver})
  db=getFirestore(app)
 }).catch(()=>{})
 const ref=(...path)=>doc(db,...path)
@@ -17,6 +20,7 @@ const coll=type=>collection(db,'branches',shop,type)
 const run=fn=>async(...args)=>{try{await fn(...args)}catch(e){alert(e.inventory?e.message:'Action failed. Check your connection and access. '+(e.code||''))}}
 const safe=escapeText
 function leave(){
+ localStorage.removeItem('pearl:till');restored=false
  active.clear();codesMap={};forgetRegisters();if(auth)signOut(auth)
  clearBoard();branch.disabled=false;admin=false;role=ownRole='';pos=false;lastSale=null;pickup=null;$('view').hidden=true;usePrices(basePrices,0);cart=carts[0];carts[1]={};branch.disabled=false;modal.close();modal.replaceChildren();render();menu()
  if(db)loadPrices().catch(()=>{})
@@ -25,11 +29,13 @@ window.logout=leave
 $('mode').onclick=run(async()=>{
  if(pos)return leave()
  await ready
- if(!auth||!navigator.onLine)return alert('Connect to the internet and reload for staff access.')
+ if(!auth||!navigator.onLine)return alert('Connect to the internet to sign in. A till that was already open comes back by itself.')
  const provider=new GoogleAuthProvider()
  provider.setCustomParameters({prompt:'select_account'})
  const {user}=await signInWithPopup(auth,provider)
- try{
+ try{await enter(user)}catch(e){leave();throw e}
+})
+async function enter(user,back){
   try{await getDoc(ref('control','access'));admin=true;role='owner'}
   catch(e){if(e.code!=='permission-denied')throw e;admin=false}
   const staff=admin?null:(await getDoc(ref('staff',user.email))).data()
@@ -44,9 +50,43 @@ $('mode').onclick=run(async()=>{
    if(!Object.hasOwn(shops,b)){leave();return alert('No branch assigned. Ask the administrator to add your Google email.')}
    shop=branch.value=b;branch.disabled=true
   }
-  pos=true;cart=carts[1];render();if(admin){await flipDemo();if(can('sell'))openTill()}else await reconnect()
- }catch(e){leave();throw e}
-})
+  pos=true;cart=carts[1];render();if(admin&&back?.state&&can('sell')){
+   const sites=await getDocs(collection(db,'retailSites'))
+   sites.docs.forEach(x=>enableSite(x.id,x.data().enabled));openTill(back.b)
+  }else if(admin){await flipDemo();if(can('sell'))openTill()}else await reconnect()
+  keepTill()
+}
+// A till that loses power or reloads comes back, even with no internet. A sign-in lasts one 16-hour working day.
+let restored=false
+const savedTill=()=>{try{const t=JSON.parse(localStorage['pearl:till']);return t.until>Date.now()?t:null}catch{return null}}
+function keepTill(){
+ const uid=auth?.currentUser?.uid
+ if(!pos||sample||!uid||!db)return
+ const old=savedTill(),b=shop,state=active.get('LIVE|'+uid+'|'+b)
+ try{localStorage['pearl:till']=JSON.stringify({uid,role:ownRole,b,until:old?.uid===uid?old.until:Date.now()+16*3600000,prices:products.map(x=>x[2]),rev:priceRev,codes:codesMap,state:state||null})}catch{}
+}
+function restoreTill(t){
+ if(t.uid!==auth.currentUser.uid||!t.state||!Object.hasOwn(shops,t.b)){alert('No internet, and no open shift is saved on this device. Reconnect to sign in.');return}
+ role=ownRole=t.role;admin=false;restored=true;shop=branch.value=t.b;branch.disabled=true
+ usePrices(t.prices,t.rev);codesMap=t.codes||{};active.set('LIVE|'+t.uid+'|'+t.b,t.state)
+ pos=true;cart=carts[1];menu();render()
+}
+// Once the internet returns, check the person still has access before anything syncs.
+async function verifyRestored(){
+ const basket=carts[1]
+ const t=savedTill()
+ restored=false
+ try{await enter(auth.currentUser,t)}catch(e){if(e.code==='permission-denied')leave();else restored=true;throw e}
+ if(Object.keys(basket).length&&pos&&board.hidden){cart=carts[1]=basket;render()}
+}
+async function comeBack(){
+ await auth.authStateReady()
+ if(!auth.currentUser||pos)return
+ const t=savedTill()
+ if(!t||t.uid!==auth.currentUser.uid)return leave()
+ if(!navigator.onLine)return restoreTill(t)
+ try{await enter(auth.currentUser,t)}catch(e){if(e.code==='permission-denied')leave();else{pos=false;restoreTill(t)}}
+}
 window.isManager=()=>admin
 window.manage=run(async()=>{
  if(!can('staff')||sample)return;const staff=await getDocs(collection(db,'staff'))
@@ -174,11 +214,11 @@ window.openTill=b=>{
  requestId++;lastSale=null;emptyBoard();render();scrollTo(0,0);reconnect()
 }
 import {runTransaction} from 'firebase/firestore/lite'
-import {blank,receive,deduct,transfer,details,seedInventory,label} from './inventory.mjs'
+import {blank,receive,deduct,transfer,details,seedInventory,label,adjust,spent} from './inventory.mjs'
 let stockDemo=null
 const stockRef=b=>ref('inventory',b)
 const skuName=i=>label(products,i)
-const statusOf=(s,i)=>details(s,i,kDay(),kDay(-3))
+const statusOf=(s,i)=>{const d=details(s,i,kDay(),kDay(-3));return products[i][2]?d:{...d,low:false}}
 const readStock=async b=>stockDemo?stockDemo[b]:(await getDoc(stockRef(b))).data()||blank()
 const stockMap=async names=>stockDemo||Object.fromEntries(await Promise.all(names.map(async b=>[b,await readStock(b)])))
 function rowsOf(map,names){
@@ -225,7 +265,7 @@ window.saveSale=async (r,selected=cart)=>{
   if(value.gross!==r.total)warn('Price or product mismatch.')
   Object.assign(r,{tax:value.tax,cost:value.cost,treatment:value.treatment})
   notices=Object.keys(basket).filter(i=>statusOf(s,+i).low).map(i=>skuName(+i)+' · '+statusOf(s,+i).available+' left')
-  Object.assign(r,{ids,cuts,batches:ids.map(k=>s.lots[k].code+' × '+cuts[k])})
+  Object.assign(r,{ids,cuts,what:ids.map(k=>s.lots[k].sku),batches:ids.map(k=>s.lots[k].code+' × '+cuts[k])})
   return {...s,ids,lastSale:r.id}
  }
  if(sample){
@@ -254,10 +294,11 @@ window.saveSale=async (r,selected=cart)=>{
  }).catch(async e=>{if(e.prices)await loadPrices();throw e})
  r.alerts=notices
 }
-const shift=async(b,other,action)=>{
+// ask: an approved request. Its event shares the request's ID and commit.
+const shift=async(b,other,action,ask)=>{
  if(!admin||!pos)return
- need('stock','Managers')
- await periodCheck(kDay());const id=crypto.randomUUID()
+ if(!ask)need('stock','Managers')
+ await periodCheck(kDay());const id=ask?.id||crypto.randomUUID()
  function apply(s,t){
   const event={...action(s,t),id,date:kDay(),recorded:Date.now(),from:b,to:other||''}
   for(const inv of [s,t].filter(Boolean)){
@@ -288,8 +329,85 @@ const shift=async(b,other,action)=>{
    tx.set(stockRef(b),s)
    if(other)tx.set(stockRef(other),t)
    tx.set(ref('inventoryEvents',id),{...event,uid:auth.currentUser.uid,created:serverTimestamp()})
+   if(ask)tx.update(ref('approvals',id),{state:'Approved',by:auth.currentUser.uid,at:serverTimestamp()})
   })
+  if(!ask)tidyStock(b).catch(()=>{})
  }
+}
+// Sold-out batches leave the shop's stock record 60 days after expiry. Receipts and stock history keep them.
+async function tidyStock(b){
+ for(let i=0;i<10&&pos&&!sample;i++){
+  const more=await runTransaction(db,async tx=>{
+   const s=(await tx.get(stockRef(b))).data(),k=s&&spent(s,kDay(60))[0]
+   if(!k)return false
+   const lots={...s.lots},qty={...s.qty};delete lots[k];delete qty[k]
+   tx.set(stockRef(b),{...s,lots,qty,tidy:k});return true
+  })
+  if(!more)return
+ }
+}
+// Recall: hold or release a batch code at every shop.
+async function holdBatch(code,on){
+ const todo=[]
+ for(const b of keys){
+  const s=await readStock(b)
+  for(const k of Object.keys(s.lots))if(s.lots[k].code===code&&!!s.blocked?.[k]!==on){
+   if(!on&&s.blocked[k]===actor())throw Error('You placed this hold. A different person must release it.')
+   todo.push([b,k])
+  }
+ }
+ const change=(s,k)=>{const blocked={...s.blocked};if(on)blocked[k]=actor();else delete blocked[k];return {...s,blocked,hold:k}}
+ for(const [b,k] of todo){
+  if(sample)Object.assign(stockDemo[b],change(stockDemo[b],k))
+  else await runTransaction(db,async tx=>{
+   const s=(await tx.get(stockRef(b))).data()
+   if(s.lots[k]&&!!s.blocked?.[k]!==on)tx.set(stockRef(b),change(s,k))
+  }).catch(()=>{throw Error('Could not '+(on?'block':'release')+' '+code+' at '+b+'. Reconnect and do this again; shops already done are skipped.')})
+  if(opInventory?.[b])Object.assign(opInventory[b],change(opInventory[b],k))
+ }
+}
+const pendingStock=async b=>sample?demoApprovals.filter(a=>a.type==='Stock'&&a.b===b&&a.state==='Pending'):(await getDocs(query(collection(db,'approvals'),where('type','==','Stock'),where('b','==',b),where('state','==','Pending')))).docs.map(d=>d.data())
+const demoCounts=[]
+const nameOf=()=>sample?role:auth.currentUser.email||role
+// Blind stock count: the expected figure stays hidden until the count is sent.
+window.stockCount=run(async()=>{
+ if(!pos)return
+ need('sell','Selling staff')
+ const b=shop
+ if((await pendingStock(b)).length)warn('Earlier stock differences at '+b+' are still waiting for a decision. Ask a manager to open Approvals first.')
+ let s=await readStock(b)
+ const last=(sample?demoCounts.filter(c=>c.b===b).slice(0,5):(await getDocs(query(coll('counts'),orderBy('created','desc'),limit(5)))).docs.map(d=>d.data()))
+ if(!pos||shop!==b)return
+ const lots=Object.keys(s.lots).filter(k=>s.qty[k]>0||s.lots[k].expiry>=kDay()).sort((x,y)=>s.lots[x].sku-s.lots[y].sku||s.lots[x].expiry.localeCompare(s.lots[y].expiry))
+ if(!lots.length)warn('No batches are recorded at '+b+' yet.')
+ show(workspace()+' · Stock count','<p>'+safe(b)+' · Count the packs on the shelf for each batch. Do it when no one is selling. Enter 0 if there are none.</p><form id=countForm><div class=priceRows>'+lots.map(k=>'<label><span>'+safe(skuName(s.lots[k].sku))+'<br><small>'+safe(s.lots[k].code)+' · expires '+safe(niceDate(s.lots[k].expiry))+(s.blocked?.[k]?' · on recall':'')+'</small></span><input type=number inputmode=numeric min=0 max=99999 step=1 required></label>').join('')+'</div><label>Note · optional<input id=countNote maxlength=60></label><button class="full dark">Compare with records</button></form><h3>Recent counts</h3>'+(last.map(c=>'<p class=movement><b>'+safe(niceDate(c.date))+' · '+safe(c.name||c.uid)+'</b><br>'+c.batches+' batches · '+c.short+' packs short · '+c.over+' over</p>').join('')||'<small>None yet.</small>'))
+ $('countForm').onsubmit=run(async e=>{
+  e.preventDefault()
+  const counted=[...$('countForm').querySelectorAll('.priceRows input')].map(x=>Number(x.value)),note=$('countNote').value.trim()
+  if(counted.some(n=>!Number.isSafeInteger(n)||n<0||n>99999))warn('Enter whole packs.')
+  const now=await readStock(b),moved=lots.filter(k=>(now.qty[k]||0)!==(s.qty[k]||0))
+  if(moved.length){s=now;warn('Stock moved while you were counting: '+moved.map(k=>now.lots[k]?now.lots[k].code:k).join(', ')+'. Count these again, then compare.')}
+  const diffs=lots.map((k,i)=>({k,had:s.qty[k]||0,got:counted[i]})).filter(d=>d.had!==d.got)
+  const short=plus(diffs,d=>Math.max(0,d.had-d.got)),over=plus(diffs,d=>Math.max(0,d.got-d.had)),value=plus(diffs,d=>(d.got-d.had)*s.lots[d.k].cost)
+  if(!confirm(workspace()+' · Count at '+b+'\n'+(diffs.map(d=>skuName(s.lots[d.k].sku)+' · '+s.lots[d.k].code+': records '+d.had+', counted '+d.got).join('\n')||'Everything matches.')+'\n\n'+(diffs.length?'Send '+diffs.length+' difference'+(diffs.length>1?'s':'')+' for approval?':'Save this count?')))return
+  const id=uuid(),count={id,b,date:kDay(),batches:lots.length,packs:plus(counted,n=>n),short,over,value,memo:note,uid:actor(),name:nameOf()}
+  const asks=diffs.map(d=>({id:uuid(),type:'Stock',kind:'Count',state:'Pending',b,lotId:d.k,code:s.lots[d.k].code,sku:s.lots[d.k].sku,n:Math.abs(d.got-d.had),way:d.got>d.had?'in':'out',memo:'Stock count: records '+d.had+', counted '+d.got+(note?' · '+note:''),uid:actor(),name:nameOf()}))
+  if(sample){demoCounts.unshift(count);demoApprovals.unshift(...asks.map(a=>({...a,created:new Date().toISOString()})))}
+  else await runTransaction(db,async tx=>{
+   tx.set(ref('branches',b,'counts',id),{...count,created:serverTimestamp()})
+   for(const a of asks)tx.set(ref('approvals',a.id),{...a,created:serverTimestamp()})
+  })
+  show('Count saved','<p>'+lots.length+' batches counted at '+safe(b)+'.</p>'+(diffs.length?'<h3>'+short+' packs short · '+over+' over</h3><p>Net value at cost '+money(value)+'</p><p>Stock changes only when a different person approves each difference.</p>':'<h3>No difference</h3>'))
+ })
+})
+// Descriptions come from the stock the server checked, not from typed text.
+window.trueItems=r=>{
+ if(!r.what||!r.ids)return r.items
+ const typed={},real={}
+ r.items.forEach(t=>{const m=String(t).match(/^(\d+) × (.*?) — /),i=products.findIndex(([n,w])=>n+' '+w===m?.[2]);typed[i]=(typed[i]||0)+Number(m?.[1]||0)})
+ for(const {i,q} of itemsOf(r,products))real[i]=(real[i]||0)+q
+ const same=Object.keys(real).length===Object.keys(typed).length&&Object.keys(real).every(i=>real[i]===typed[i])
+ return same?r.items:[...Object.entries(real).map(([i,q])=>q+' × '+skuName(+i)),'Item names corrected from the stock record']
 }
 const logLine=(e,i)=>'<p class=movement><b>'+safe(e.type)+' · '+e.n+' · '+safe(skuName(e.sku))+'</b><br>'+safe(e.date+' · '+e.from+(e.to?' → '+e.to:'')+' · '+e.code)+'</p><button class=note data-note="'+i+'">Print document</button>'
 const inventoryButtons=(b,i)=>can('stock')?'<button onclick="stockEdit(\''+b+'\','+i+')">Manage</button>':''
@@ -300,11 +418,11 @@ window.stockEdit=run(async(b,i)=>{
  const s=await readStock(b),d=statusOf(s,i)
  const choices=d.lots.map(k=>[k,s.lots[k].code+' · '+s.qty[k]+' packs · '+s.lots[k].expiry])
  const valid=choices.filter(([k])=>s.lots[k].expiry>=kDay())
- show((sample?'DEMO · ':'')+b,'<h3>'+safe(skuName(i))+'</h3><p>'+d.available+' available · '+d.expired+' expired</p><label>Action<select id=action>'+options([['receive','Receive new batch'],['limit','Change low-stock threshold'],...(valid.length?[['transfer','Confirm completed transfer']]:[]),...(choices.length?[['remove','Write off damaged / expired stock']]:[])])+'</select></label><div id=fields></div><button class="full dark" id=applyStock>Review changes</button><button class=full id=backStock>Back to inventory</button>')
+ show((sample?'DEMO · ':'')+b,'<h3>'+safe(skuName(i))+'</h3><p>'+d.available+' available · '+d.expired+' expired</p><label>Action<select id=action>'+options([['receive','Receive new batch'],['limit','Change low-stock threshold'],...(valid.length?[['transfer','Confirm completed transfer']]:[]),...(choices.length?[['remove','Request write-off · damaged or expired']]:[])])+'</select></label><div id=fields></div><button class="full dark" id=applyStock>Review changes</button><button class=full id=backStock>Back to inventory</button>')
  $('backStock').onclick=()=>inventory(b)
  const draw=()=>{
   const a=$('action').value
-  $('fields').innerHTML=(a==='receive'?'<label>Batch code<input id=batchCode maxlength=40 placeholder="Supplier lot number"></label><label>Unit stock cost per pack · UGX, excluding recoverable tax<input id=costBook type=number min=1></label><label>Supplier<input id=supplier maxlength=65></label><label>Bill / line reference<input id=bill maxlength=60></label><label>Purchase settlement<select id=payBook><option value=2000>On credit</option><option value=1010>Bank</option><option value=1000>Cash</option></select></label><label>Bill due date<input id=dueBook type=date></label><label>Recoverable input VAT · whole batch UGX<input id=inputBook type=number value=0 min=0></label><label>Confirmed sales VAT treatment<select id=taxClass><option value="">Choose classification</option><option value=Exempt>Exempt</option><option value=Zero>Zero rated</option><option value=Standard>Standard · 18% inclusive</option><option value=Outside>Outside VAT</option></select></label><label>Expiry date<input id=expires type=date min="'+kDay()+'"></label>':a==='limit'?'':'<label>Batch<select id=batchKey>'+options(a==='transfer'?valid:choices)+'</select></label>')+(a==='transfer'?'<label>Receiving branch<select id=dest><option value="">Choose branch</option>'+options(Object.keys(shops).filter(x=>x!==b).map(x=>[x,x]))+'</select></label><small>Confirm after physical receipt. Both balances update together.</small>':'')+'<label>'+(a==='limit'?'Alert at or below (packs)':'Quantity in packs')+'<input id=units type=number min=1 max=99999 value="'+(a==='limit'?d.limit:'')+'"></label>'
+  $('fields').innerHTML=(a==='receive'?'<label>Batch code<input id=batchCode maxlength=40 placeholder="Supplier lot number"></label><label>Unit stock cost per pack · UGX, excluding recoverable tax<input id=costBook type=number min=1></label><label>Supplier<input id=supplier maxlength=65></label><label>Bill / line reference<input id=bill maxlength=60></label><label>Purchase settlement<select id=payBook><option value=2000>On credit</option><option value=1010>Bank</option><option value=1000>Cash</option></select></label><label>Bill due date<input id=dueBook type=date></label><label>Recoverable input VAT · whole batch UGX<input id=inputBook type=number value=0 min=0></label><label>Confirmed sales VAT treatment<select id=taxClass><option value="">Choose classification</option><option value=Exempt>Exempt</option><option value=Zero>Zero rated</option><option value=Standard>Standard · 18% inclusive</option><option value=Outside>Outside VAT</option></select></label><label>Expiry date<input id=expires type=date min="'+kDay()+'"></label>':a==='limit'?'':'<label>Batch<select id=batchKey>'+options(a==='transfer'?valid:choices)+'</select></label>')+(a==='transfer'?'<label>Receiving branch<select id=dest><option value="">Choose branch</option>'+options(Object.keys(shops).filter(x=>x!==b).map(x=>[x,x]))+'</select></label><small>Confirm after physical receipt. Both balances update together.</small>':'')+(a==='remove'?'<label>Reason<input id=lossWhy maxlength=100 placeholder="For example: damaged seal"></label><small>A different person must approve before stock changes.</small>':'')+'<label>'+(a==='limit'?'Alert at or below (packs)':'Quantity in packs')+'<input id=units type=number min=1 max=99999 value="'+(a==='limit'?d.limit:'')+'"></label>'
  }
  $('action').onchange=draw;draw()
  $('applyStock').onclick=async()=>{
@@ -314,6 +432,10 @@ window.stockEdit=run(async(b,i)=>{
   const buy=type==='receive'?{cost:Number($('costBook').value),input:Number($('inputBook').value),supplier:$('supplier').value.trim(),bill:$('bill').value.trim(),pay:Number($('payBook').value),due:$('dueBook').value,tax:$('taxClass').value}:null
   if(buy&&(!Number.isSafeInteger(buy.cost)||buy.cost<1||!Number.isSafeInteger(buy.input)||buy.input<0||!buy.supplier||!buy.bill||!buy.tax||(buy.pay===2000&&!buy.due)))return alert('Supply cost, supplier, bill reference, VAT classification and credit due date.')
   if(type==='transfer'&&(!to||to===b||!Object.hasOwn(shops,to)))return alert('Select a different receiving branch.')
+  if(type==='remove'){
+   if(!(s.qty[k]>=n))return alert('Only '+(s.qty[k]||0)+' packs are left in this batch.')
+   return run(()=>requestApproval({type:'Stock',kind:'Write-off',b,lotId:k,code,sku:i,n,way:'out',memo:$('lossWhy').value.trim()}))()
+  }
   if(!confirm((sample?'DEMO · ':'LIVE · ')+$('action').selectedOptions[0].text+' · '+skuName(i)+' · '+n+' packs · '+b+(to?' → '+to:'')+' '+code+' '+(expiry||'')+(buy?' · '+buy.supplier+' · '+buy.bill+' · '+money(buy.cost*n+buy.input):'')))return
   const button=$('applyStock');button.disabled=true;modal.oncancel=e=>e.preventDefault()
   try{
@@ -321,8 +443,7 @@ window.stockEdit=run(async(b,i)=>{
     if(type==='receive')receive(src,key,{code,sku:i,expiry,expires:dayValue(expiry),cost:buy.cost,tax:buy.tax},n)
     if(type==='limit')src.limits[i]=n
     if(type==='transfer')transfer(src,dst,k,n,kDay())
-    if(type==='remove'){if(!(src.qty[k]>=n))throw Error('Insufficient packs.');src.qty[k]-=n}
-    return {lotId:buy?key:(k||''),...(buy||{}),cost:buy?.cost??src.lots[k]?.cost??0,type:{receive:'Received',limit:'Threshold',transfer:'Transfer',remove:'Write-off'}[type],n,code,sku:i,expiry:expiry||src.lots[k]?.expiry||''}
+    return {lotId:buy?key:(k||''),...(buy||{}),cost:buy?.cost??src.lots[k]?.cost??0,type:{receive:'Received',limit:'Threshold',transfer:'Transfer'}[type],n,code,sku:i,expiry:expiry||src.lots[k]?.expiry||''}
    })
   }catch(e){return alert('Change not confirmed. Check inventory before retrying. '+e.message)}
   finally{button.disabled=false;modal.oncancel=null}
@@ -335,7 +456,7 @@ window.inventory=run(async(b=shop,filter='all')=>{
  const names=b?[b]:Object.keys(shops),map=await stockMap(names)
  if(!pos)return
  const rows=rowsOf(map,names)
- show((sample?'DEMO · ':'')+'Inventory','<div id=inventoryPanel><div class="row tools"><select aria-label="Inventory branch" id=invBranch>'+options(admin?[['','All branches'],...Object.keys(shops).map(x=>[x,x])]:[[shop,shop]])+'</select><select aria-label="Stock filter" id=invFilter>'+options([['all','All products'],['low','Low stock'],['soon','Expires within 3 days'],['expired','Expired'],['moves','Recent movements']])+'</select><input type=search id=invFind placeholder="Product or batch"></div><small>Current packs · Low at or below threshold · Expired stock excluded from available</small><div id=invRows></div></div>')
+ show((sample?'DEMO · ':'')+'Inventory','<div id=inventoryPanel><div class="row tools"><select aria-label="Inventory branch" id=invBranch>'+options(admin?[['','All branches'],...Object.keys(shops).map(x=>[x,x])]:[[shop,shop]])+'</select><select aria-label="Stock filter" id=invFilter>'+options([['all','All products'],['low','Low stock'],['soon','Expires within 3 days'],['expired','Expired'],['held','On recall'],['moves','Recent movements']])+'</select><input type=search id=invFind placeholder="Product or batch"></div><small>Current packs · Low at or below threshold · Expired stock excluded from available</small><div id=invRows></div></div>')
  $('invBranch').value=b;$('invFilter').value=filter
  $('invBranch').onchange=e=>inventory(e.target.value,$('invFilter').value)
  const draw=()=>{
@@ -345,7 +466,7 @@ window.inventory=run(async(b=shop,filter='all')=>{
   const notes=events.filter(e=>[e.type,e.code,e.from,e.to,skuName(e.sku)].join(' ').toLowerCase().includes(q))
   $('invRows').innerHTML=(f==='moves'?notes.map(logLine).join(''):matches.map(r=>{
    const s=map[r.b]
-   return '<div class=stockLine><div class=row><div><b>'+safe(skuName(r.i))+'</b><br>'+r.b+' · <b class="'+(r.low?'danger':'')+'">'+r.available+' available'+(r.low?' · LOW':'')+'</b> · threshold '+r.limit+'</div><div class=push>'+inventoryButtons(r.b,r.i)+'</div></div>'+r.lots.map(k=>{const l=s.lots[k];return '<div class="'+(l.expiry<kDay()?'danger':l.expiry<=kDay(-3)?'amber':'')+'">'+safe(l.code)+' · '+s.qty[k]+' packs · '+(l.expiry<kDay()?'Expired ':l.expiry<=kDay(-3)?'Due soon ':'Expires ')+l.expiry+'</div>'}).join('')+'</div>'
+   return '<div class=stockLine><div class=row><div><b>'+safe(skuName(r.i))+'</b><br>'+r.b+' · <b class="'+(r.low?'danger':'')+'">'+r.available+' available'+(r.low?' · LOW':'')+(products[r.i][2]?'':' · Not on sale')+'</b> · threshold '+r.limit+'</div><div class=push>'+inventoryButtons(r.b,r.i)+'</div></div>'+r.lots.map(k=>{const l=s.lots[k];return '<div class="'+(s.blocked?.[k]?'danger':l.expiry<kDay()?'danger':l.expiry<=kDay(-3)?'amber':'')+'">'+safe(l.code)+' · '+s.qty[k]+' packs · '+(l.expiry<kDay()?'Expired ':l.expiry<=kDay(-3)?'Due soon ':'Expires ')+l.expiry+(s.blocked?.[k]?' · ON RECALL, do not sell':'')+'</div>'}).join('')+'</div>'
   }).join(''))||'<p>No matching records.</p>'
   $('invRows').querySelectorAll('.note').forEach(button=>button.onclick=()=>{
    const e=notes[Number(button.dataset.note)]
@@ -426,16 +547,20 @@ async function openOperations(){
  const snapshot=sample,session=auth.currentUser,version=++requestId
  const valid=()=>admin&&pos&&!board.hidden&&auth.currentUser===session&&sample===snapshot&&version===requestId
  const opened=kDay()
- const target=snapshot?null:ref('retailIntelligence','operations')
- let rev=0,records
+ const target=k=>ref('retailIntelligence',k),home=new Map(),revs={},saved={}
+ const place=r=>home.get(r.id)||String(r.b).replaceAll('/','-')+'_'+r.date.slice(0,7)
+ const split=list=>{const g={};for(const r of list)if(!r.banked)(g[place(r)]??=[]).push(r);for(const k in g)g[k]=JSON.stringify(g[k]);return g}
+ let records
  if(snapshot){
   if(!simulations.has(snapshot))simulations.set(snapshot,seedOps(keys,source,opInventory,kDay()))
   records=simulations.get(snapshot)
  }else{
-  const last=(await getDoc(target)).data()
+  const parts=await getDocs(collection(db,'retailIntelligence'))
   if(!valid())return
-  rev=last?.rev||0
-  records=last?JSON.parse(last.payload):[]
+  records=[]
+  for(const d of parts.docs){const list=JSON.parse(d.data().payload);revs[d.id]=d.data().rev;list.forEach(r=>home.set(r.id,d.id));records.push(...list)}
+  records.sort((a,b)=>b.date.localeCompare(a.date))
+  Object.assign(saved,split(records))
   records=[...(await getDocs(collection(db,'deposits'))).docs.map(d=>asDeposit(d.data())),...records]
  }
  if(!valid())return
@@ -443,19 +568,19 @@ async function openOperations(){
   if(!valid()||!board.querySelector('#ops'))throw Error('Reopen Operations.')
   if(opened!==kDay())throw Error('The business date changed. Refresh the dashboard.')
   if(snapshot){simulations.set(snapshot,next);if(site)enableSite(site.name,site.enabled);return}
-  const payload=JSON.stringify(next.filter(x=>!x.banked))
-  if(new TextEncoder().encode(payload).length>480000)throw Error('Pilot capacity reached. Export operations and arrange archival before adding more records.')
+  const parts=split(next),dirty=Object.keys(parts).filter(k=>parts[k]!==saved[k])
+  if(dirty.some(k=>new TextEncoder().encode(parts[k]).length>480000))throw Error('This shop has reached its limit for the month. Export operations before adding more records.')
   await runTransaction(db,async tx=>{
-   const last=(await tx.get(target)).data()
-   if(!valid()||(last?.rev||0)!==rev)throw Error('The workspace changed. Return to Sales and reopen Operations before retrying.')
+   for(const k of dirty)if(((await tx.get(target(k))).data()?.rev||0)!==(revs[k]||0))throw Error('Someone else changed this shop’s records. Return to Sales and reopen Operations before retrying.')
+   if(!valid())throw Error('Reopen Operations.')
    if(site)tx.set(ref('retailSites',site.name),{enabled:site.enabled})
-   tx.set(target,{rev:rev+1,payload,actor:session.uid,updated:serverTimestamp()})
+   for(const k of dirty)tx.set(target(k),{rev:(revs[k]||0)+1,payload:parts[k],actor:session.uid,updated:serverTimestamp()})
   })
-  rev++
+  for(const k of dirty){revs[k]=(revs[k]||0)+1;saved[k]=parts[k]}
   if(site)enableSite(site.name,site.enabled)
  }
  branch.disabled=true
- operations({root:board,names:keys.slice(),suspended,products,source,map:opInventory,from:state.from,to:state.to,today:kDay(),demo:!!snapshot,mode:workspace(),branch:state.branch,records,valid,save,show,coa,can,me:actor,deposits:depositDesk,
+ operations({root:board,names:keys.slice(),suspended,products,source,map:opInventory,from:state.from,to:state.to,today:kDay(),demo:!!snapshot,mode:workspace(),branch:state.branch,records,valid,save,show,coa,can,me:actor,deposits:depositDesk,hold:holdBatch,
   exportFile:(name,rows)=>csvFile(name,rows,{from:state.from,to:state.to}),
   journal:r=>post(saleEvent(r)),stock:async (name,r)=>{
    await stockEdit(name,r.sku)
@@ -551,14 +676,16 @@ function documents(rows){
  $('lookup').oninput=find;find()
 }
 
-import {coa,plus,vat,wallets,saleCost,post,statements,demoBooks,movement,saleEvent,stockValue} from './accounts.mjs'
+import {coa,plus,vat,wallets,saleCost,post,statements,demoBooks,movement,saleEvent,stockValue,salesUntil,summaryEvents,standing,dailyJournal} from './accounts.mjs'
 let simEvents=[],books=[],bookInv={},bookUI={},bookChecks=[],bookVersion=0
 const fmt=n=>n<0?'('+(-n).toLocaleString('en-US')+')':(n||0).toLocaleString('en-US')
 const accounts=Object.keys(coa).map(Number)
 const currencyCodes=[1000,1010,1020,1030,1040]
 const expenses=accounts.filter(n=>n>=6000&&n!==6060)
-const bookTabs=['Overview','Period locks','Audit trail','Income statement','Balance sheet','Changes in equity','Cash flow','Trial balance','General ledger','Chart of accounts','Inventory value','Suppliers','Expenses','Reconciliation','VAT & EFRIS','Documents']
-function forgetBooks(){demoApprovals=[];demoPriceLog=[];closed="";periodLog=[];otherLog=[];auditRows=[];demoRecs=[];bookVersion++;books=[];bookInv={};bookChecks=[];simEvents=[];bookUI={}}
+const bookTabs=['Overview','Period locks','Audit trail','Income statement','Balance sheet','Changes in equity','Cash flow','Trial balance','General ledger','Chart of accounts','Inventory value','Suppliers','Expenses','Reconciliation','VAT & EFRIS','Business Central','Documents']
+let bcMap={},booksFrom=''
+const bigEntry=500000 // Above this, a second person approves. The server rules hold the same figure.
+function forgetBooks(){demoCounts.length=0;bcMap={};booksFrom='';demoApprovals=[];demoPriceLog=[];closed="";periodLog=[];otherLog=[];auditRows=[];demoRecs=[];bookVersion++;books=[];bookInv={};bookChecks=[];simEvents=[];bookUI={}}
 function getBooksSelection(){return bookUI.branch?[bookUI.branch]:keys}
 function table(headers,rows){
  const first=rows[rows.length-1]||[],total=/^(Total|Net revenue|Gross profit|Operating result|Closing|Liabilities and equity|Net cash)/
@@ -581,20 +708,50 @@ async function loadBooks(){
   for(const b of keys)for(const r of sample[b].sales)events.push({...saleEvent(r),uid:r.uid,created:r.paidAt})
   checks=simChecks()
  }else{
-  const [lock,changes]=await Promise.all([getDoc(lockRef()),getDocs(collection(db,'periodHistory'))]);cutoff=lock.data()?.after||'';history=changes.docs.map(d=>d.data())
-  const [entries,moves,...receipts]=await Promise.all([getDocs(collection(db,'finance')),getDocs(collection(db,'inventoryEvents')),...keys.map(b=>getDocs(collection(db,'branches',b,'sales')))])
+  const [lock,changes]=await Promise.all([getDoc(lockRef()),getDocs(collection(db,'periodHistory'))]);cutoff=lock.data()?.after||'';history=changes.docs.map(d=>d.data()).sort((a,b)=>(a.created?.toMillis()||0)-(b.created?.toMillis()||0))
+  // Start from the latest closed total before the chosen dates, then read only newer receipts.
+  let base=null
+  for(const h of standing(history).reverse())if(h.after<bookUI.from){const t=(await getDoc(ref('balances',h.id))).data();if(t){base=t;break}}
+  const since=base?[where('paidAt','>=',new Date(nextDate(base.after)+'T00:00:00+03:00'))]:[]
+  const [entries,moves,codes,...receipts]=await Promise.all([getDocs(collection(db,'finance')),getDocs(collection(db,'inventoryEvents')),getDoc(ref('settings','businessCentral')),...keys.map(b=>getDocs(query(collection(db,'branches',b,'sales'),...since)))])
+  const paid=await Promise.all(keys.map(b=>getDocs(collection(db,'branches',b,'payouts'))))
+  if(token!==bookVersion)return
+  bcMap=codes.data()?.map||{};booksFrom=base?.after||''
+  if(base)events.push(...summaryEvents(base.sums,base.after,base.id))
+  for(const g of paid)for(const d of g.docs)events.push(payoutEvent(d.data()))
   for(const d of entries.docs){const x=d.data();(x.type==='Reconcile'?checks:events).push(x)}
   for(const d of moves.docs){const m=d.data(),x=movement(m);if(x)events.push({...x,uid:m.uid,created:m.created});else extra.push(m)}
   for(const group of receipts)for(const d of group.docs)events.push({...saleEvent(d.data()),uid:d.data().uid,created:d.data().paidAt})
  }
+ if(!sample&&can('books'))await keepBalance(history,cutoff,events).catch(()=>{})
  const inv=await stockMap(keys)
  if(token!==bookVersion||!admin||!pos||sample!==wasDemo||board.hidden)return
  closed=cutoff;periodLog=history
- auditRows=[...events,...checks,...extra].map(e=>trace(e,e.b||e.from,e.type,e.created||e.at,e.uid,[e.memo||e.code,e.to,e.amount??e.n].filter(Boolean).join(' · ')))
+ auditRows=[...events.filter(e=>e.type!=='Sales summary'),...checks,...extra].map(e=>trace(e,e.b||e.from,e.type,e.created||e.at,e.uid,[e.memo||e.code,e.to,e.amount??e.n].filter(Boolean).join(' · ')))
  for(const h of history)auditRows.push(trace(h,'All',h.type,h.created||h.at,h.uid,(h.before||'Open')+' → '+(h.after||'Open')+' · '+h.reason))
  auditRows.sort((a,b)=>(b.at||b.date).localeCompare(a.at||a.date))
  bookInv=inv;books=events;bookChecks=checks
  renderBooks()
+}
+const payoutEvent=p=>({id:p.id,b:p.b,date:p.date,type:'Expense',amount:p.amount,vat:0,account:1000,debit:p.debit,memo:'Petty cash · '+p.memo,uid:p.uid,created:p.created})
+// After a close, sales up to that date cannot change, so their totals are saved once.
+async function keepBalance(history,cutoff,events){
+ const h=standing(history).at(-1)
+ if(!h||h.after!==cutoff||history.at(-1)!==h)return
+ const k=ref('balances',h.id)
+ if((await getDoc(k)).exists())return
+ await setDoc(k,{id:h.id,after:h.after,sums:salesUntil(events,h.after),uid:actor(),created:serverTimestamp()})
+}
+function mapAccounts(codes){
+ if(!can('books'))return
+ show(workspace()+' · Business Central accounts','<p>Enter the Business Central account number for each account. Ask Biyinzika finance for these.</p><form id=bcForm><div class=priceRows>'+codes.map(a=>'<label><span>'+a+' · '+coa[a]+'</span><input data-code="'+a+'" maxlength=20 value="'+safe(bcMap[a]||'').replaceAll('"','&quot;')+'"></label>').join('')+'</div><button class="full dark">Save account numbers</button></form>')
+ $('bcForm').onsubmit=run(async e=>{
+  e.preventDefault()
+  const next={...bcMap}
+  for(const x of $('bcForm').querySelectorAll('[data-code]')){const v=x.value.trim();if(v&&!/^[A-Za-z0-9._-]{1,20}$/.test(v))warn('Account numbers use letters, digits, dots and hyphens.');if(v)next[x.dataset.code]=v;else delete next[x.dataset.code]}
+  if(!sample)await setDoc(ref('settings','businessCentral'),{map:next,updated:serverTimestamp()})
+  bcMap=next;modal.close();renderBooks()
+ })
 }
 function simChecks(){
  if(!demoRecs.length){
@@ -621,7 +778,7 @@ function renderBooks(){
  const heading=u.tab
  let headers=['Account','UGX'],extra='',actions='',note='',top='',paginate=false
  const add=(...r)=>allRows.push(r)
- const pnl=()=>{add('Gross sales',-net(4000));add('Less credit notes',-net(4100));add('Net revenue',f.revenue);add('Cost of sales',-net(5000));add('Gross profit',f.gross);add('Inventory losses',-net(5100));for(const a of costs)add(coa[a],-net(a));add('Operating result before tax',f.profit)}
+ const pnl=()=>{add('Gross sales',-net(4000));add('Less credit notes',-net(4100));add('Net revenue',f.revenue);add('Cost of sales',-net(5000));add('Gross profit',f.gross);add('Inventory losses less count gains',-net(5100));for(const a of costs)add(coa[a],-net(a));add('Operating result before tax',f.profit)}
  const selectedEvents=books.filter(e=>e.date<=u.to&&scope.includes(e.b))
  const fDoc=docs.slice().sort((a,b)=>b.date.localeCompare(a.date))
  let docRows=[]
@@ -707,6 +864,13 @@ function renderBooks(){
   }
   note='Output VAT '+money(-net(2100)||0)+' · Input VAT '+money(net(1300))+' · Net '+money(-net(2100)-net(1300)||0)+'. Internal review export only. No URA transmission, fiscal number or tax invoice.'
   paginate=true
+ }else if(heading==='Business Central'){
+  headers=['Posting Date','Document No.','Account No.','App account','Account name','Branch','Description','Debit UGX','Credit UGX']
+  for(const r of dailyJournal(books,scope,u.from,u.to,bcMap))add(...r.slice(0,3),String(r[3]),...r.slice(4))
+  const codes=[...new Set(allRows.map(r=>r[3]))],missing=codes.filter(a=>!bcMap[a])
+  actions=can('books')?'<button class=dark id=mapBook>Account numbers'+(missing.length?' · '+missing.length+' missing':'')+'</button>':''
+  note='One balanced document per shop per day · Debit '+money(plus(allRows,r=>r[7]))+' = Credit '+money(plus(allRows,r=>r[8]))+'. '+(missing.length?missing.length+' accounts still need a Business Central number.':'Export the CSV and import it as a general journal.')+' Export each day once, after closing it.'
+  paginate=true
  }else{
   actions='<input id=docSearch type=search placeholder="Reference, branch or supplier"><button id=findDoc>Search</button>'
   headers=['Date','Branch','Document','ID','Memo','UGX']
@@ -729,8 +893,9 @@ function renderBooks(){
  if($('changePeriod'))$('changePeriod').onclick=run(adjustPeriod)
  $('backSales').onclick=()=>dashboard(true)
  branchHeader(u.branch);$('bookBranch').value=u.branch;$('bookBranch').onchange=e=>{u.branch=e.target.value;rerender()}
- $('datesBook').onclick=()=>{const a=$('startBooks').value,b=$('endBooks').value;if(!a||!b||a>b||b>kDay())return alert('Check the date range.');u.from=a;u.to=b;rerender()}
+ $('datesBook').onclick=()=>{const a=$('startBooks').value,b=$('endBooks').value;if(!a||!b||a>b||b>kDay())return alert('Check the date range.');u.from=a;u.to=b;if(!sample&&a<=booksFrom){u.page=0;return run(loadBooks)()}rerender()}
  board.querySelectorAll('[data-report]').forEach(el=>el.onclick=()=>{u.tab=el.dataset.report;rerender()})
+ if($('mapBook'))$('mapBook').onclick=()=>mapAccounts([...new Set(allRows.map(r=>r[3]))].sort())
  if($('postBook'))$('postBook').onclick=()=>newEntry('Expense')
  if($('buy'))$('buy').onclick=()=>inventory(u.branch||shop)
  $('refreshBooks').onclick=run(loadBooks)
@@ -804,6 +969,12 @@ function newEntry(initial){
   if(date!==kDay())return alert('Refund requests are dated today.')
   return run(()=>requestApproval({type:'Credit note',b,link:original.id,amount,account,memo}))()
  }
+ if(amount>bigEntry&&['Expense','Supplier payment','Journal','Opening'].includes(t)){
+  const {id,type,...rest}=e
+  delete rest.ref;delete rest.party
+  post(e)
+  return run(()=>requestApproval({...rest,type:'Entry',kind:t}))()
+ }
  const lines=t==='Reconcile'?[]:post(e)
  if(t==='Reconcile'){e.ref=memo;e.balance=statements(books,[b],date,date).end[account]}
  if(!confirm(workspace()+' · '+t+' · '+b+' · '+date+'\n'+memo+'\n'+(lines.length?lines.map(l=>(l.v>0?'Dr ':'Cr ')+coa[l.a]+' '+money(Math.abs(l.v))).join('\n'):'Statement less books '+money(amount-e.balance))))return
@@ -836,21 +1007,23 @@ let demoRecs=[]
 
 function matchStatement(ledger,u){
  if(!u.branch)return alert('Choose one branch before matching external records.')
- show('Match '+coa[u.a],'<p>'+u.branch+' · '+u.from+' to '+u.to+'</p><small>Paste one row per line with receipt ID or exact memo, then a comma and the signed amount in whole UGX. Use positive for money in, negative for money out. Omit headers and thousands separators. Matching runs locally.</small><textarea id=statementRows rows=7 style="width:100%" placeholder="D01-0-1,14300"></textarea><button id=matchNow class="full dark">Compare with ledger</button><div id=matchSummary></div>')
+ show('Match '+coa[u.a],'<p>'+u.branch+' · '+u.from+' to '+u.to+'</p><small>Paste one row per line with the MTN or Airtel reference, receipt ID or exact memo, then a comma and the signed amount in whole UGX. Use positive for money in, negative for money out. Omit headers and thousands separators. Matching runs locally.</small><textarea id=statementRows rows=7 style="width:100%" placeholder="D01-0-1,14300"></textarea><button id=matchNow class="full dark">Compare with ledger</button><div id=matchSummary></div>')
  $('matchNow').onclick=()=>{
   const parsed=$('statementRows').value.trim().split(/\r?\n/).map(line=>line.match(/^(.+)[,\t]\s*([+-]?\d+)\s*$/))
   if(parsed.some(m=>!m||!Number.isSafeInteger(Number(m[2]))))return alert('Check references and signed whole amounts.')
   const pool=ledger.slice(),matched=[]
   for(const [,reference,amount] of parsed){
    const key=reference.trim().toLowerCase()
-   const idx=pool.findIndex(l=>[l.id,l.memo].some(x=>String(x).trim().toLowerCase()===key)&&l.v===Number(amount))
+   const known=l=>[l.id,l.memo,l.pay].some(x=>x&&String(x).trim().toLowerCase()===key)
+   let idx=pool.findIndex(l=>known(l)&&l.v===Number(amount)),state='Matched'
+   if(idx<0){idx=pool.findIndex(known);state='Amount differs'}
    const item=idx<0?null:pool.splice(idx,1)[0]
-   matched.push([item?'Matched':'Statement only',reference,Number(amount),item?.id||''])
+   matched.push([item?state:'Statement only',reference,Number(amount),item?.id||''])
   }
   const n=matched.filter(r=>r[0]==='Matched').length
-  const rows=matched.concat(pool.map(l=>['Books only',l.memo,l.v,l.id]))
+  const rows=matched.concat(pool.map(l=>['Books only',l.pay||l.memo,l.v,l.id]))
   const heads=['Status','Reference','UGX','Ledger ID']
-  $('matchSummary').innerHTML='<p>'+n+' matched · '+(parsed.length-n)+' statement only · '+pool.length+' books only</p><button class=full id=matchedCsv>Export full comparison</button>'+table(heads,rows.slice(0,20))+'<small>First 20 rows. Matching does not change account balances.</small>'
+  $('matchSummary').innerHTML='<p>'+n+' matched · '+matched.filter(r=>r[0]==='Amount differs').length+' with a different amount · '+matched.filter(r=>r[0]==='Statement only').length+' statement only · '+pool.length+' books only</p><p>A mobile money sale marked “Books only” was recorded at the till but is not on the statement. Ask the cashier for proof.</p><button class=full id=matchedCsv>Export full comparison</button>'+table(heads,rows.slice(0,20))+'<small>First 20 rows. Matching does not change account balances.</small>'
   $('matchedCsv').onclick=()=>csvFile('matches', [heads,...rows],u)
  }
 }
@@ -937,7 +1110,7 @@ async function resumeTill(){
  codesMap=Object.fromEntries(codes.docs.map(x=>[x.id,x.data().sku]))
  if(doc.exists())active.set(key,{s:doc.data(),snapshot:s})
  else active.delete(key)
- refreshTill()
+ keepTill();refreshTill()
 }
 function fieldMoney(id){
  const el=$(id),n=Number(el.value)
@@ -951,23 +1124,24 @@ window.registerView=localError(async()=>{
  if(!sample&&navigator.onLine)await resumeTill()
  if(!onTill()||sessionKey()!==key)return
  const s=here()?.s,q=jobs()
- show(workspace()+' · '+b+' register',(s?'<p>Shift '+safe(s.id.slice(0,8))+' · '+s.count+' receipts</p><p>Float '+money(s.float)+' · Cash sales '+money(s.cash)+'</p><b>Expected before payouts '+money(s.cash+s.float)+'</b><p>Use a separate payout drawer for refunds.</p>':'<p>Open a shift online to cache current stock for this session.</p>')+
+ show(workspace()+' · '+b+' register',(s?'<p>Shift '+safe(s.id.slice(0,8))+' · '+s.count+' receipts</p><p>Float '+money(s.float)+' · Cash sales '+money(s.cash)+(s.paid?' · Petty cash '+money(s.paid):'')+'</p><b>Expected in drawer '+money(s.cash+s.float-(s.paid||0))+'</b><p>Pay refunds from separate money, not this drawer.</p>'+tool('pettyCash','Pay petty cash'):'<p>Open a shift online to cache current stock for this session.</p>')+
  (q.length?'<h3>'+q.length+' pending cash sales</h3>'+q.map(j=>'<p>'+safe(j.r.id)+' · '+money(j.r.total)+' · '+safe(j.error||'Waiting for sync')+'</p>').join('')+tool('retrySync','Retry sync')+tool('exportQueue','Download pending records'):'')+
  '<label>'+(s?'Cash counted including float':'Opening float')+' · UGX<input id=drawerCash type=number min=0></label>'+tool('toggleTill',s?'Review & close shift':'Open shift')+tool('shiftHistory','Previous closes')+tool('scanSetup','Barcode directory')+tool('perks','Loyalty balance')+tool('hardware','Printer & cash drawer')+(admin?tool('refundDesk','Refund requests & voids'):''))
  if(q.length){
   bind('retrySync',async()=>{await syncSales();await registerView()})
   bind('exportQueue',()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(q)],{type:'application/json'}));a.download='pending-'+b+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)})
  }
+ if(s)bind('pettyCash',()=>pettyCash(key,b,u))
  bind('toggleTill',async()=>{
   if(key!==sessionKey()||!onTill())return
   need('sell','Selling staff')
   const amount=fieldMoney('drawerCash')
   if(!sample&&!navigator.onLine)throw Error('Reconnect to open or close.')
   if(s&&(total||jobs().length||syncing))throw Error('Complete the basket and sync pending receipts before closing.')
-  if(s&&!confirm('Close '+b+' shift? Variance '+money(amount-s.float-s.cash)))return
+  if(s&&!confirm('Close '+b+' shift? Variance '+money(amount-s.float-s.cash+(s.paid||0))))return
   $('toggleTill').disabled=true
   if(s){
-   if(sample)(sample[b].closes??=[]).unshift({...s,counted:amount,variance:amount-s.cash-s.float})
+   if(sample)(sample[b].closes??=[]).unshift({...s,counted:amount,variance:amount-s.cash-s.float+(s.paid||0)})
    else await runTransaction(db,tx=>registerOps.close(tx,b,u,s.id,amount,s.count))
    active.delete(key)
   }else{
@@ -984,6 +1158,24 @@ window.registerView=localError(async()=>{
  bind('hardware',devices);bind('scanSetup',barcodeDesk);bind('perks',loyalty);if(admin)bind('refundDesk',corrections)
 })
 
+function pettyCash(key,b,u){
+ show(workspace()+' · Petty cash','<p>'+safe(b)+' · Money leaves this drawer now and is posted as an expense. Up to '+money(50000)+' each time and '+money(100000)+' a shift. Larger costs go to finance.</p><label>Amount · UGX<input id=pettyAmount type=number inputmode=numeric min=1 max=50000></label><label>What for<select id=pettyKind>'+options([6030,6040,6020,6070].map(a=>[a,coa[a]]))+'</select></label><label>Details and receipt number<input id=pettyMemo maxlength=80></label>'+tool('payPetty','Record payout'))
+ bind('payPetty',async()=>{
+  const amount=fieldMoney('pettyAmount'),memo=$('pettyMemo').value.trim(),debit=Number($('pettyKind').value),state=here()
+  if(!state||key!==sessionKey())throw Error('Open the shift first.')
+  if(!sample&&!navigator.onLine)throw Error('Reconnect to record petty cash.')
+  if(!amount||amount>50000||(state.s.paid||0)+amount>100000)throw Error('The limit is 50,000 each time and 100,000 a shift.')
+  if(amount>state.s.float+state.s.cash-(state.s.paid||0))throw Error('There is not that much cash in the drawer.')
+  if(memo.length<5)throw Error('Say what it was for, in five or more characters.')
+  await periodCheck(kDay())
+  if(!confirm(workspace()+' · Pay '+money(amount)+' from this drawer? '+memo))return
+  $('payPetty').disabled=true
+  const p={id:uuid(),b,date:kDay(),shift:state.s.id,amount,debit,memo}
+  if(sample){state.s={...state.s,paid:(state.s.paid||0)+amount};simEvents.push(stamp(payoutEvent(p)))}
+  else{await runTransaction(db,tx=>registerOps.payout(tx,b,u,p));await resumeTill()}
+  await window.registerView()
+ })
+}
 function offlinePlan(c){
  const state=here()
  if(!state?.snapshot)throw Error('Open your shift online before trading offline.')
@@ -1019,7 +1211,7 @@ async function syncSales(){
  }finally{syncing=false;refreshTill()}
 }
 async function reconnect(){
- if(onTill()&&!sample&&navigator.onLine)try{await resumeTill();await syncSales()}catch{refreshTill()}
+ if(onTill()&&!sample&&navigator.onLine)try{if(restored)return await verifyRestored();await resumeTill();await syncSales()}catch{refreshTill()}
 }
 window.addEventListener('online',reconnect)
 window.addEventListener('offline',refreshTill)
@@ -1099,6 +1291,7 @@ window.finishTill=async (r,counter=false)=>{
  if(!sample){
   state.s=shiftSale(state.s,r)
   if(state.snapshot)try{take(state.snapshot,basket)}catch{state.snapshot=null}
+  keepTill()
  }
  if(r.member)try{r.points=await claim(r)}catch{r.points='Pending · retry from Loyalty balance'}
 }
@@ -1135,7 +1328,7 @@ function loyalty(){
 let practiceMap={}
 function barcodeDesk(){
  const map=sample?practiceMap:codesMap
- show('Barcode directory','<p>Keyboard scanner · Scan a code followed by Enter in the till scan box. Internal codes PC001–PC019 always work. Use printed pack codes after manager mapping.</p>'+
+ show('Barcode directory','<p>Keyboard scanner · Scan a code followed by Enter in the till scan box. Internal codes PC001–PC023 always work. Use printed pack codes after manager mapping.</p>'+
  (can('stock')?'<label>Pack barcode<input id=ean></label><label>Product<select id=bindSku>'+options(products.map((_,i)=>[i,skuName(i)]))+'</select></label>'+tool('mapSku',sample?'Map for demo':'Map across 18 branches'):'')+
  products.map((_,i)=>'<p><b>PC'+String(i+1).padStart(3,'0')+'</b> · '+safe(skuName(i))+'<br>'+Object.keys(map).filter(k=>map[k]===i).map(safe).join(', ')+'</p>').join(''))
  if(can('stock'))bind('mapSku',async()=>{
@@ -1273,19 +1466,51 @@ const sellForCash=localError(async paid=>{
 let demoApprovals=[]
 const approvalList=async()=>sample?demoApprovals.slice():(await getDocs(query(collection(db,'approvals'),orderBy('created','desc'),limit(60)))).docs.map(d=>d.data())
 const whenOf=x=>x?(x.toDate?.()||new Date(x)).toLocaleString('en-GB',{timeZone:'Africa/Kampala',dateStyle:'medium',timeStyle:'short'}):''
+const askWords=a=>a.type==='Reopen'?'Reopen the books'+(a.after?' after '+a.after:' completely'):
+ a.type==='Stock'?a.b+' · '+(a.kind==='Write-off'?'Write off ':a.way==='in'?'Add ':'Remove ')+a.n+' × '+skuName(a.sku)+' · batch '+a.code:
+ a.type==='Entry'?a.b+' · '+a.kind+' '+money(a.amount)+' · '+(a.debit?coa[a.debit]+' from ':'from ')+coa[a.account]+' · '+a.date:
+ a.b+' · Refund '+money(a.amount)+' · receipt '+a.link
+// Managers hold stock, so they can also check each other's stock requests.
+const mayApprove=a=>can('approve')||(a.type==='Stock'&&can('stock'))
+async function postEntry(a,stampOf){
+ const e={id:a.id,type:a.kind,b:a.b,date:a.date,account:a.account,amount:a.amount,memo:a.memo.slice(0,100),requestedBy:a.uid}
+ for(const k of ['debit','vat','link'])if(a[k]!==undefined)e[k]=a[k]
+ let max=0
+ if(a.kind==='Supplier payment'){
+  const bill=sample?simEvents.find(x=>x.id===a.link):movement((await getDoc(ref('inventoryEvents',a.link))).data())
+  e.ref=bill.ref||bill.id;e.party=bill.party||'';max=limitsOf(bill)
+ }
+ post(e);await periodCheck(e.date)
+ if(!confirm(workspace()+' · Approve and post? '+askWords(a)))return false
+ if(sample){
+  if(max&&plus(simEvents.filter(x=>x.type==='Supplier payment'&&x.b===a.b&&(x.link===a.link||x.ref===e.ref)),x=>x.amount)+a.amount>max)throw Error('This bill has already been paid.')
+  simEvents.push(stamp(e));return true
+ }
+ await runTransaction(db,async tx=>{
+  await periodCheck(e.date,tx)
+  if(max){
+   const guard=ref('financeControl','paid-'+a.link),old=(await tx.get(guard)).data()
+   if((old?.value||0)+a.amount>max)throw Error('This bill has already been paid.')
+   tx.set(guard,{id:e.id,value:(old?.value||0)+a.amount,vat:(old?.vat||0)+(e.vat||0)})
+  }
+  tx.set(ref('finance',e.id),{...e,day:dayValue(e.date),uid:actor(),created:serverTimestamp()})
+  tx.update(ref('approvals',a.id),{...stampOf,at:serverTimestamp()})
+ })
+ return true
+}
 async function requestApproval(o){
  if(o.memo.trim().length<5)warn('Give a reason of five or more characters.')
- if((await approvalList()).some(a=>a.state==='Pending'&&a.type===o.type&&a.link===o.link))warn('A request for this is already waiting for approval.')
- if(o.link){
+ if((await approvalList()).some(a=>a.state==='Pending'&&a.type===o.type&&(o.type==='Reopen'||(o.link&&a.link===o.link)||(o.lotId&&a.lotId===o.lotId&&a.b===o.b))))warn('A request for this is already waiting for approval.')
+ if(o.type==='Credit note'){
   const {left}=await creditLeft(o)
   if(o.amount>left)warn(left?'Only '+money(left)+' of this receipt can still be refunded.':'Already credited. Check Documents.')
  }
- const text=o.type==='Reopen'?'Reopen the books'+(o.after?' after '+o.after:' completely'):'Refund '+money(o.amount)+' on receipt '+o.link
+ const text=askWords(o)
  if(!confirm(workspace()+' · Ask for approval: '+text+'?'))return
- const a={...o,memo:o.memo.trim(),id:uuid(),state:'Pending',uid:actor(),name:sample?role:auth.currentUser.email||role}
+ const a={...o,memo:o.memo.trim(),id:uuid(),state:'Pending',uid:actor(),name:nameOf()}
  if(sample)demoApprovals.unshift({...a,created:new Date().toISOString()})
  else await setDoc(ref('approvals',a.id),{...a,created:serverTimestamp()})
- show('Request sent','<p>'+safe(text)+'</p><p>'+(sample?'Switch “View as” on the dashboard to Finance, then open Approvals.':'Another person with the finance or owner role must approve it. Do not pay anything out before then.')+'</p>')
+ show('Request sent','<p>'+safe(text)+'</p><p>'+(sample?'Switch “View as” on the dashboard to '+(o.type==='Stock'?'another role':'Finance')+', then open Approvals.':o.type==='Stock'?'Another manager, finance or the owner must approve it. Stock stays the same until then.':'Another person with the finance or owner role must approve it. Do not pay anything out before then.')+'</p>')
 }
 async function creditLeft(o){
  if(sample){
@@ -1301,7 +1526,7 @@ async function creditLeft(o){
 }
 async function decide(a,ok){
  if(ok){
-  need('approve','Finance or the owner')
+  if(!mayApprove(a))need('approve','Finance or the owner')
   if(a.uid===actor())warn('You asked for this. A different person must approve it.')
  }
  const stampOf={state:ok?'Approved':'Rejected',by:actor()}
@@ -1311,7 +1536,12 @@ async function decide(a,ok){
   else await updateDoc(ref('approvals',a.id),{...stampOf,at:serverTimestamp()})
   return approvalDesk()
  }
- if(a.type==='Reopen'){
+ if(a.type==='Stock'){
+  if(!confirm(workspace()+' · Approve? '+askWords(a)))return
+  await shift(a.b,'',s=>{adjust(s,a.lotId,a.n,a.way);const l=s.lots[a.lotId];return {type:a.way==='in'?'Count gain':'Write-off',lotId:a.lotId,code:l.code,sku:l.sku,cost:l.cost,expiry:l.expiry,n:a.n}},a)
+ }else if(a.type==='Entry'){
+  if(!await postEntry(a,stampOf))return
+ }else if(a.type==='Reopen'){
   const change=periodChange(sample?closed:(await getDoc(lockRef())).data()?.after||'',a.after,a.memo,kDay())
   if(change.type!=='Reopen')throw Error('The lock date changed. Reject this and ask again.')
   if(!confirm(workspace()+' · Approve reopening for all branches?'))return
@@ -1347,9 +1577,9 @@ const approvalDesk=localError(async()=>{
  const list=await approvalList(),open=list.filter(a=>a.state==='Pending')
  waiting=open.length
  if($('approvals'))$('approvals').textContent='Approvals'+(waiting?' · '+waiting:'')
- const words=a=>a.type==='Reopen'?'Reopen the books'+(a.after?' after '+a.after:' completely'):a.b+' · Refund '+money(a.amount)+' · '+a.link
+ const words=askWords
  show(workspace()+' · Approvals','<p>Whoever asks cannot approve. You are signed in as <b>'+safe(role)+'</b>.</p>'+
- (open.map((a,i)=>{const mine=a.uid===actor(),blocked=mine||!can('approve');return '<div class=approval><b>'+safe(words(a))+'</b><p>'+safe(a.memo)+'<br>Asked by '+safe(a.name||a.uid)+' · '+safe(whenOf(a.created))+'</p><div class=row><button class=dark data-yes="'+i+'" '+(blocked?'disabled':'')+'>Approve</button><button data-no="'+i+'">Reject</button>'+(blocked?'<small>'+(mine?'Needs a second person':'Finance or owner approves')+'</small>':'')+'</div></div>'}).join('')||'<p>Nothing is waiting.</p>')+
+ (open.map((a,i)=>{const mine=a.uid===actor(),blocked=mine||!mayApprove(a);return '<div class=approval><b>'+safe(words(a))+'</b><p>'+safe(a.memo)+'<br>Asked by '+safe(a.name||a.uid)+' · '+safe(whenOf(a.created))+'</p><div class=row><button class=dark data-yes="'+i+'" '+(blocked?'disabled':'')+'>Approve</button><button data-no="'+i+'">Reject</button>'+(blocked?'<small>'+(mine?'Needs a second person':'Finance or owner approves')+'</small>':'')+'</div></div>'}).join('')||'<p>Nothing is waiting.</p>')+
  '<h3>Decided</h3>'+(list.filter(a=>a.state!=='Pending').slice(0,20).map(a=>'<p class=movement><b>'+safe(a.state)+' · '+safe(words(a))+'</b><br>'+safe(whenOf(a.at))+'</p>').join('')||'<small>No decisions yet.</small>'))
  modal.querySelectorAll('[data-yes]').forEach(b=>b.onclick=localError(()=>decide(open[+b.dataset.yes],true)))
  modal.querySelectorAll('[data-no]').forEach(b=>b.onclick=localError(()=>decide(open[+b.dataset.no],false)))
@@ -1383,11 +1613,11 @@ const priceDesk=localError(async()=>{
  need('prices','Managers')
  if(!sample)await loadPrices()
  const from=priceRev,log=sample?demoPriceLog.slice():(await getDocs(query(collection(db,'prices'),orderBy('created','desc'),limit(10)))).docs.map(d=>d.data())
- show(workspace()+' · Prices','<p>One list for every branch and the public shop. Tills use it from their next sale.'+(from?' Now on list '+from+'.':' Now on the built-in list; five prices are still estimates.')+'</p><form id=priceForm><div class=priceRows>'+products.map((x,i)=>'<label><span>'+safe(skuName(i))+(estimate(i)?' <small>Estimated</small>':'')+'</span><input type=number inputmode=numeric min=100 max=10000000 step=1 required value="'+x[2]+'"></label>').join('')+'</div><label>Reason<input id=priceWhy maxlength=180 required placeholder="For example: January price review"></label><button class="full dark">Review changes</button></form><small>Tills that are offline should reconnect and sync before you change prices twice.</small><h3>History</h3>'+(log.map(l=>'<p class=movement><b>List '+l.rev+' · '+safe(l.reason)+'</b><br>'+safe(whenOf(l.created))+'</p>').join('')||'<small>No changes yet.</small>'))
+ show(workspace()+' · Prices','<p>One list for every branch and the public shop. Tills use it from their next sale.'+(from?' Now on list '+from+'.':' Now on the built-in list; five prices are still estimates.')+'</p><form id=priceForm><div class=priceRows>'+products.map((x,i)=>'<label><span>'+safe(skuName(i))+(estimate(i)?' <small>Estimated</small>':x[2]?'':' <small>Not on sale</small>')+'</span><input type=number inputmode=numeric min=0 max=10000000 step=1 required value="'+x[2]+'"></label>').join('')+'</div><label>Reason<input id=priceWhy maxlength=180 required placeholder="For example: January price review"></label><button class="full dark">Review changes</button></form><small>Tills that are offline should reconnect and sync before you change prices twice.</small><h3>History</h3>'+(log.map(l=>'<p class=movement><b>List '+l.rev+' · '+safe(l.reason)+'</b><br>'+safe(whenOf(l.created))+'</p>').join('')||'<small>No changes yet.</small>'))
  $('priceForm').onsubmit=localError(async e=>{
   e.preventDefault()
   const list=[...$('priceForm').querySelectorAll('.priceRows input')].map(x=>Number(x.value)),reason=$('priceWhy').value.trim()
-  if(list.some(n=>!Number.isSafeInteger(n)||n<100||n>1e7))throw Error('Use whole UGX from 100 to 10 million.')
+  if(list.some(n=>!Number.isSafeInteger(n)||(n&&n<100)||n>1e7))throw Error('Use whole UGX from 100 to 10 million, or 0 to keep a pack off sale.')
   if(reason.length<5)throw Error('Give a reason of five or more characters.')
   const diff=products.map((x,i)=>x[2]===list[i]?'':skuName(i)+': '+money(x[2])+' → '+money(list[i])).filter(Boolean)
   if(!diff.length&&from)throw Error('No price has changed.')
@@ -1404,6 +1634,6 @@ const priceDesk=localError(async()=>{
  })
 })
 window.priceDesk=priceDesk
-ready.then(()=>{if(db)return loadPrices()}).catch(()=>{})
+ready.then(()=>{if(db)return Promise.all([loadPrices().catch(()=>{}),comeBack()])}).catch(()=>{})
 
 window.reloadTill=reconnect

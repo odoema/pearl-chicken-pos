@@ -1,6 +1,7 @@
 const fs=require('fs'),vm=require('vm'),assert=require('assert')
 const src=fs.readFileSync('live/app.js','utf8')
 const {shops,products}=vm.runInNewContext(src.slice(src.indexOf('const shops'),src.indexOf('const estimate'))+';({shops,products})')
+products.length=19 // the published demo predates the four newer packs
 const data={}
 let seed=7163
 function rand(n){seed=seed*16807%2147483647;return Math.floor(seed*n/2147483647)}

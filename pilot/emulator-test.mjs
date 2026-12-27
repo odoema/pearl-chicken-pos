@@ -27,10 +27,10 @@ function client(uid,email=uid+'@example.invalid',verified=true){
  const ref=(...path)=>sdk.doc(db,...path),stockRef=b=>ref('inventory',b)
  const registerOps=register({ref,serverTimestamp}),sid=crypto.randomUUID()
  const own=structuredClone(products)
- const env={priceRev:0,menu(){},render(){},need(){},itemsOf,registerOps,...sdk,...accounts,...inventory,...controls,db,ref,stockRef,auth:{currentUser:{uid}},products:own,window:{},sample:null,pos:true,admin:['owner','mgr','fin','fin2'].includes(uid),kDay:i=>day(-i||0),statusOf:(s,i)=>details(s,i,date,day(3)),skuName:i=>products[i][0]}
- const body='let cart={},liveData=null;'+chunk('const lockRef=', 'const actor=')+chunk('function warn(', 'const logLine=')+';return {shift,loadPrices,sell:(basket,r)=>{cart=basket;return window.saveSale(r)}}'
- const {shift,sell,loadPrices}=new Function(...Object.keys(env),body)(...Object.values(env))
- return {db,ref,stockRef,uid,email,shift,sid,reg:registerOps,loadPrices,prices:own,sell:(c,r)=>sell(c,{shift:sid,...(['MTN MoMo','Airtel Money'].includes(r.method)?{paymentRef:'TEST0'+uid.toUpperCase()}:{}),...r})}
+ const env={run:f=>f,actor:()=>uid,keys:names,opInventory:null,confirm:()=>true,priceRev:0,menu(){},render(){},need(){},itemsOf,registerOps,...sdk,...accounts,...inventory,...controls,db,ref,stockRef,auth:{currentUser:{uid}},products:own,window:{},sample:null,pos:true,admin:['owner','mgr','fin','fin2'].includes(uid),kDay:i=>day(-i||0),statusOf:(s,i)=>details(s,i,date,day(3)),skuName:i=>products[i][0]}
+ const body='let cart={},liveData=null;'+chunk('const lockRef=', 'const actor=')+chunk('function warn(', 'const logLine=')+';return {shift,holdBatch,tidyStock,loadPrices,sell:(basket,r)=>{cart=basket;return window.saveSale(r)}}'
+ const {shift,sell,loadPrices,holdBatch,tidyStock}=new Function(...Object.keys(env),body)(...Object.values(env))
+ return {db,ref,stockRef,uid,email,shift,holdBatch,tidyStock,sid,reg:registerOps,loadPrices,prices:own,sell:(c,r)=>sell(c,{shift:sid,...(['MTN MoMo','Airtel Money'].includes(r.method)?{paymentRef:'TEST0'+uid.toUpperCase()}:{}),...r})}
 }
 const a=client('owner'),read=async r=>(await getDoc(r)).data()
 let refused=0
@@ -140,6 +140,8 @@ for(const [i,branch] of names.entries()){
  await deny(write(expense(branch)))
  await assert.rejects(staff[i].sell({[i]:2},receipt(branch,i)),/Period closed/)
 }
+{const now=await read(a.ref('control','period')),bal=(who,x={})=>setDoc(who.ref('balances',now.id),{id:now.id,after:now.after,sums:{},uid:who.uid,created:serverTimestamp(),...x})
+ await deny(bal(mgr));await deny(bal(fin,{after:day(-1)}));await bal(fin);await deny(bal(fin));await getDoc(mgr.ref('balances',now.id));await deny(getDoc(staff[0].ref('balances',now.id)))}
 await lock(date,'')
 await write(expense(b))
 console.log('PASS audit and periods')
@@ -188,7 +190,52 @@ assert.equal((await stock(b)).qty.lot0,0)
 console.log('PASS simultaneous checkout')
 // Roles
 const lose=who=>who.shift(b,null,s=>{s.qty.lot17-=1;return {...s.lots.lot17,lotId:'lot17',n:1,type:'Write-off'}})
-await deny(lose(fin));await lose(mgr);assert.equal((await stock(b)).qty.lot17,0)
+await deny(lose(fin));await deny(lose(mgr));await deny(lose(a))
+// Stock differences: asked by one person, approved by another, applied once.
+const stockAsk=async(who,x={})=>{const id=crypto.randomUUID(),q={id,type:'Stock',kind:'Count',state:'Pending',b,lotId:'lot17',code:'lot17',sku:17,n:1,way:'out',memo:'Counted 0, expected 1',uid:who.uid,name:who.uid,created:serverTimestamp(),...x};await setDoc(who.ref('approvals',id),q);return q}
+const settleStock=(who,q,x={})=>who.shift(q.b,'',s=>{inventory.adjust(s,q.lotId,x.n||q.n,q.way);return {...s.lots[q.lotId],lotId:q.lotId,n:q.n,type:q.way==='in'?'Count gain':'Write-off',...x}},q)
+await deny(stockAsk(staff[1]));await deny(stockAsk(u,{state:'Approved'}))
+const q1=await stockAsk(u)
+await deny(updateDoc(u.ref('approvals',q1.id),{state:'Approved',by:u.uid,at:serverTimestamp()}))
+await deny(updateDoc(mgr.ref('approvals',q1.id),{state:'Approved',by:mgr.uid,at:serverTimestamp()}))
+await deny(settleStock(mgr,q1,{type:'Count gain'}))
+await settleStock(mgr,q1);assert.equal((await stock(b)).qty.lot17,0);await deny(settleStock(fin,{...q1,way:'in'}))
+const q2=await stockAsk(mgr,{way:'in',n:2});await deny(settleStock(mgr,q2));await deny(settleStock(fin,q2,{n:3}));await settleStock(fin,q2);assert.equal((await stock(b)).qty.lot17,2)
+const q3=await stockAsk(mgr,{n:2});await settleStock(a,q3)
+const mine=(c,shop)=>getDocs(sdk.query(collection(c.db,'approvals'),sdk.where('type','==','Stock'),sdk.where('b','==',shop),sdk.where('state','==','Pending')))
+await mine(u,b);await deny(mine(u,names[1]))
+const tally=(who,shop,x={})=>{const id=crypto.randomUUID();return setDoc(who.ref('branches',shop,'counts',id),{id,b:shop,date,batches:1,packs:0,short:1,over:0,value:-3500,memo:'',uid:who.uid,name:'n',created:serverTimestamp(),...x})}
+await tally(u,b);await deny(tally(u,names[1]));await deny(tally(fin,b));await deny(tally(u,b,{date:day(-1)}))
+// Recall: held batches cannot be sold or moved, and the person who held them cannot release them.
+await deny(u.holdBatch('lot2',true));await mgr.holdBatch('lot2',true)
+await assert.rejects(staff[2].sell({2:1},{...receipt(names[2],2),total:products[2][2]}),/available/)
+{const s=await stock(names[2]),k='lot2',c=staff[2],r={...receipt(names[2],2),total:products[2][2],cost:3500,tax:Math.round(products[2][2]*18/118),treatment:'Standard',ids:[k],cuts:{[k]:1},what:[2],batches:['x'],shift:c.sid,method:'Cash'}
+ const forced=what=>runTransaction(c.db,async tx=>{await c.reg.writeSale(tx,names[2],c.uid,{...r,what});tx.set(c.ref('branches',names[2],'sales',r.id,'proof','0'),{gross:r.total,cost:3500,tax:r.tax,created:serverTimestamp()});tx.set(c.stockRef(names[2]),{...s,qty:{...s.qty,[k]:s.qty[k]-1},ids:[k],lastSale:r.id,updated:serverTimestamp()});tx.set(c.ref('branches',names[2],'sales',r.id),{...r,what,uid:c.uid,paidAt:serverTimestamp()})})
+ await deny(forced([2]))
+ await deny(mgr.shift(names[2],names[5],(x,t)=>{x.qty[k]-=1;t.qty[k]=1;t.lots[k]=x.lots[k];return {...x.lots[k],lotId:k,n:1,type:'Transfer'}}))
+ await assert.rejects(mgr.holdBatch('lot2',false),/different person/)
+ await deny(updateDoc(mgr.stockRef(names[2]),{blocked:{},hold:k}));await deny(updateDoc(mgr.stockRef(names[2]),{blocked:{[k]:fin.uid},hold:k}))
+ await fin.holdBatch('lot2',false)
+ await deny(forced([5]));await forced([2])
+}
+await deny(mgr.tidyStock(b).then(()=>updateDoc(mgr.stockRef(b),{'lots.lot17':sdk.deleteField(),'qty.lot17':sdk.deleteField(),tidy:'lot17'})))
+// Petty cash leaves the seller's own drawer, within limits, and the close expects it.
+{const drawer=async(who,amount,x={})=>runTransaction(who.db,tx=>who.reg.payout(tx,x.b||b,who.uid,{id:crypto.randomUUID(),b:x.b||b,date,shift:who.sid,amount,debit:6030,memo:'Boda delivery',...x}))
+ await deny(drawer(u,50001));await deny(drawer(u,1000,{debit:1010}));await deny(drawer(u,1000,{date:day(-1)}));await drawer(u,4000)
+ await deny(updateDoc(u.reg.current(b,u.uid),{paid:0,updated:serverTimestamp()}));await assert.rejects(drawer(u,50000),/not that much/)
+ const s=await read(u.reg.current(b,u.uid));assert.equal(s.paid,4000)
+ await deny(getDocs(collection(u.db,'branches',names[1],'payouts')));await getDocs(collection(fin.db,'branches',b,'payouts'))}
+// Money above the limit needs an approved request that matches it.
+{const big=(who,q,x={})=>runTransaction(who.db,async tx=>{const id=q?.id||crypto.randomUUID();tx.set(who.ref('finance',id),{...expense(b,500001),id,uid:who.uid,...x});if(q)tx.update(who.ref('approvals',id),{state:'Approved',by:who.uid,at:serverTimestamp()})})
+ const askBig=async(who,x={})=>{const id=crypto.randomUUID(),q={id,type:'Entry',kind:'Expense',state:'Pending',b,amount:500001,account:1000,debit:6000,vat:0,date,memo:'Generator',uid:who.uid,name:'n',created:serverTimestamp(),...x};await setDoc(who.ref('approvals',id),q);return q}
+ await deny(big(fin));await deny(askBig(u));const q=await askBig(fin);await deny(big(fin,q));await deny(big(mgr,q));await deny(big(fin2,q,{amount:600000}));await deny(big(fin2,q,{account:1010}));await big(fin2,q)
+ await setDoc(fin.ref('finance','limit'),{...expense(b,500000),id:'limit',uid:fin.uid})}
+// Closed totals and the Business Central account map belong to finance.
+{const now=await read(a.ref('control','period')),bal=(who,id,x={})=>setDoc(who.ref('balances',id),{id,after:now.after,sums:{},uid:who.uid,created:serverTimestamp(),...x})
+ await deny(bal(fin,now.id));await deny(bal(fin,'made-up'))
+ await deny(setDoc(mgr.ref('settings','businessCentral'),{map:{},updated:serverTimestamp()}));await setDoc(fin.ref('settings','businessCentral'),{map:{1000:'10100'},updated:serverTimestamp()})}
+{const part=k=>[a.ref('retailIntelligence',k),opData(a,1)];await setDoc(...part('Old Kampala_2026-12'));await deny(setDoc(...part('anything')));await getDocs(collection(mgr.db,'retailIntelligence'));await deny(getDocs(collection(u.db,'retailIntelligence')))}
+console.log('PASS counts, recall, petty cash, large entries, closed totals')
 await deny(getDocs(collection(u.db,'approvals')));await deny(getDocs(collection(u.db,'deposits')));await deny(getDocs(collection(u.db,'finance')))
 await getDocs(collection(mgr.db,'finance'));await getDocs(collection(fin.db,'inventoryEvents'))
 await deny(setDoc(mgr.ref('finance','m1'),{...expense(b),id:'m1',uid:mgr.uid}))
@@ -211,7 +258,8 @@ const publish=async(who,rev,p,alone)=>runTransaction(who.db,async tx=>{
 const list=Array.from(products,x=>x[2]),dearer=list.map(n=>n+500)
 for(const who of [u,fin])await deny(publish(who,1,dearer))
 await deny(publish(mgr,2,dearer));await deny(publish(mgr,1,dearer,'list'));await deny(publish(mgr,1,dearer,'pointer'));await deny(publish(mgr,1,dearer.with(3,5)));await deny(publish(mgr,1,dearer.slice(1)))
-await publish(mgr,1,dearer)
+dearer[22]=0;await publish(mgr,1,dearer)
+await receiveLot(b,'unpriced',22,3);await assert.rejects(u.sell({22:1},{...receipt(b,22),total:0}))
 assert.equal((await getDoc(client('guest2').ref('catalogue','current'))).data().rev,1)
 await deny(getDoc(client('guest3').ref('prices','1')))
 for(let i=0;i<24;i++)await receiveLot(b,'max'+i,18,2)
@@ -233,7 +281,7 @@ console.log('PASS prices and largest sale')
 for(const c of [a,...staff])await c.loadPrices()
 assert.equal(details(await stock(b),18,date,expiry).available,0)
 assert.deepEqual([...pulse()],[27,112,0,25,250])
-for(let i=0;i<19;i++)assert.equal(skuOf('PC'+String(i+1).padStart(3,'0'),{},products),i)
+for(let i=0;i<23;i++)assert.equal(skuOf('PC'+String(i+1).padStart(3,'0'),{},products),i)
 assert.throws(()=>skuOf('PC099',{},products))
 const skuRef='990010001'
 await setDoc(a.ref('barcodes',skuRef),{sku:0})
@@ -268,7 +316,7 @@ for(const [i,name] of names.entries()){
  await award();await deny(award())
  assert.equal((await read(member)).points,i+1)
  const s=await read(session)
- const end=await tx(t=>reg.close(t,name,uid,s.id,s.float+s.cash+5,s.count))
+ const end=await tx(t=>reg.close(t,name,uid,s.id,s.float+s.cash+5-(s.paid||0),s.count))
  assert.equal(end.variance,5)
  assert.equal((await read(reg.history(name,s.id))).variance,5)
  await deny(deleteDoc(reg.history(name,s.id)))

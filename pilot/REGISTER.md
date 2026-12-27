@@ -18,7 +18,19 @@ Staff move a pickup through Received, Preparing and Ready. Only a paid sale can 
 
 ## Prices
 
-Owner and managers use Prices on the dashboard or till. A reason is required and every version is kept. Tills read the new list before their next sale, and the server refuses an old one. An offline cash sale settles at the price it was sold at if prices changed only once since. The five estimates stay marked until the first list is published. Weights and new products still need a code change.
+Owner and managers use Prices on the dashboard or till. A reason is required and every version is kept. Tills read the new list before their next sale, and the server refuses an old one. An offline cash sale settles at the price it was sold at if prices changed only once since. The five estimates stay marked until the first list is published. Enter 0 to keep a pack off sale. Wings 1 kg, Thighs 1 kg, Mixed Portions 2 kg and Gizzards 1 kg start that way because Pearl Chicken lists them without a price. New products still need a code change.
+
+## Stock count
+
+Press Stock count on the till, count each batch on the shelf, then Compare with records. Expected figures stay hidden until then. Every count is saved. Each difference becomes a request, and stock changes only when a different person approves it. Decide the waiting requests before counting again.
+
+## Petty cash
+
+With a shift open, Register → Pay petty cash records money taken from the drawer: up to UGX 50,000 each time and 100,000 a shift. It posts as an expense, and the shift close expects that much less cash.
+
+## Power cuts and reloads
+
+A till with an open shift comes back after a reload, even without internet, with its shift, prices, stock and waiting sales. Cash sales continue and sync later. When the internet returns, the server checks the person still has access before anything syncs. A sign-in lasts 16 hours on that device, so staff must press Sign out at the end of a shift, above all on shared devices.
 
 ## Roles and approvals
 
@@ -29,7 +41,7 @@ Owner and managers use Prices on the dashboard or till. A reason is required and
 | Finance | Books, close periods, approve refunds and reopening, verify deposits | Sell, move stock, change prices |
 | Owner | All of the above, assign staff | Approve or verify something they entered themselves |
 
-Refunds, deposit verification and reopening a closed period need two different people. Security rules enforce this, not only the screens. A live refund is impossible until a second person has the finance or owner role. Expenses, supplier payments and journals still need only one finance person. In DEMO, use View as on the dashboard to play each role.
+Refunds, deposit verification and reopening a closed period need two different people. Security rules enforce this, not only the screens. A live refund is impossible until a second person has the finance or owner role. Stock write-offs and count differences also need two people; another manager, finance or the owner can approve them. Expenses, supplier payments, journals and opening entries above UGX 500,000 need a second finance person or the owner. The figure is in `bigOK` in firestore.rules and `bigEntry` in cloud.js. In DEMO, use View as on the dashboard to play each role.
 
 ## Public orders
 
@@ -37,7 +49,7 @@ Refunds, deposit verification and reopening a closed period need two different p
 
 ## Equipment
 
-- A keyboard scanner should send a final Enter to the barcode input. PC001 through PC019 are internal test codes. The administrator maps actual codes under Register → Barcode directory. Reopen Register on other tills to reload the directory.
+- A keyboard scanner should send a final Enter to the barcode input. PC001 through PC023 are internal test codes. The administrator maps actual codes under Register → Barcode directory. Reopen Register on other tills to reload the directory.
 - Choose 58 mm, 80 mm or standard paper under Printer & cash drawer. Match the system driver settings. Print a test slip first. Browser printing uses the operating system dialog. Do not configure an automatic drawer kick on a shared or unattended printer.
 - A manager with an open live shift can trigger a compatible ESC/POS serial printer drawer manually after confirmation. Check the printer manual, 9600 baud, pin 2, and Web Serial support first. Demo hardware actions are simulated. No hardware certification is implied.
 

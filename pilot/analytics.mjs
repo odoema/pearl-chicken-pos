@@ -7,6 +7,11 @@ export const eat=d=>fmt.format(d)
 export const niceDate=(d,year=true)=>new Date(d+'T00:00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'short',timeZone:'UTC',...(year?{year:'numeric'}:{})})
 export const nextDate=(date,n=1)=>new Date(Date.parse(date)+86400000*n).toISOString().slice(0,10)
 export function itemsOf(r,products){
+ if(r.what&&r.ids&&r.cuts){
+  const n={}
+  r.ids.forEach((k,j)=>{n[r.what[j]]=(n[r.what[j]]||0)+r.cuts[k]})
+  return Object.entries(n).map(([i,q])=>({q,i:Number(i)}))
+ }
  return r.items.map(text=>{
   const m=String(text).match(/^(\d+) × (.*?) — /)
   return {q:Number(m?.[1]||0),i:products.findIndex(([s,w])=>s+' '+w===m?.[2])}

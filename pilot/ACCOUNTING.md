@@ -55,6 +55,12 @@ This is management software awaiting validation. It has no independent bank feed
 
 ## Period control and audit
 
+**Accounting → Business Central** builds one balanced journal document per shop per day, for all shops in one CSV. Finance enters the Business Central account numbers once. Export each day once, after closing it. Nothing is sent automatically.
+
+Closing a period also saves each shop's sales totals. Later, Accounting starts from those totals and downloads only newer receipts, so close every month to keep it fast. Choosing dates before the last close downloads the older receipts again.
+
+To check mobile money, open Reconciliation, choose the MTN or Airtel account and paste the statement's references and amounts. A till sale marked Books only was never received by the network.
+
 **Accounting → Period locks** sets a company-wide inclusive cutoff using Kampala dates. A reason is required. Pick an earlier date to reopen subsequent days, or clear it to reopen all. The administrator can change the cutoff. No closing journals or automatic earnings resets are created. Do not perform a rehearsal in LIVE. Staff cannot change the cutoff.
 
 **Audit trail** displays the underlying append-only accounting records, inventory movements, checks and period history. It uses the authenticated UID and server timestamp for new live events, with the posting date as a separate field. Select the dates and export CSV. This is an accounting trail. Sign-in attempts, reads, denied writes and nonfinancial settings changes are outside its scope. Project owners using privileged database tools are outside client security rules.

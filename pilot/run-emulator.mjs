@@ -11,6 +11,16 @@ try{
  java.stdout.on('data',buf=>{if(buf.toString().includes('Dev App Server is now running'))ready=true})
  for(let i=0;i<160&&!ready&&java.exitCode===null;i++)await delay(250)
  if(!ready)throw Error('Local emulator failed to start')
- await import('./emulator-test.mjs')
+ await import(process.env.SUITE||'./emulator-test.mjs')
+ if(!process.env.SUITE){
+  const {execFileSync}=await import('node:child_process'),{mkdtempSync,readdirSync,rmSync}=await import('node:fs')
+  const dir=mkdtempSync('/tmp/pearl-backup-'),go=(p,...a)=>execFileSync('node',['backup.mjs',...a],{env:{...process.env,HOME:dir,PROJECT:p,FIRESTORE_EMULATOR_HOST:'127.0.0.1:8093'}}).toString()
+  const first=go('demo-pearl-tests','save'),file=dir+'/'+readdirSync(dir)[0]
+  go('','restore',file,'demo-pearl-restored');rmSync(file)
+  const tail=t=>t.slice(t.indexOf('{'))
+  if(tail(go('demo-pearl-restored','save'))!==tail(first))throw Error('Backup did not restore every record')
+  rmSync(dir,{recursive:true})
+  console.log('PASS backup and restore '+first.match(/(\d+) records/)[0])
+ }
 }finally{java.kill()}
 

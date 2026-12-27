@@ -19,7 +19,7 @@ export function saleCost(s,cuts,products){
  return {cost,tax,treatment:[...codes].join(' + '),gross}
 }
 export function saleEvent(r){
- return {id:r.id,b:r.shop,date:eat(r.paidAt.toDate()),type:'Sale',amount:r.total,cost:r.cost,vat:r.tax||0,account:wallets[r.method],memo:r.method,items:r.items,treatment:r.treatment||'Review'}
+ return {id:r.id,pay:r.paymentRef||'',b:r.shop,date:eat(r.paidAt.toDate()),type:'Sale',amount:r.total,cost:r.cost,vat:r.tax||0,account:wallets[r.method],memo:r.method,items:r.items,treatment:r.treatment||'Review'}
 }
 export function movement(e){
  if(e.type==='Threshold')return null
@@ -29,7 +29,12 @@ export function post(e){
  const lines=[]
  const line=(a,v,b=e.b)=>{
   if(!coa[a]||!Number.isSafeInteger(v)||!b)throw Error('Invalid journal '+e.id)
-  if(v)lines.push({a:+a,v,b,date:e.date,id:e.id,memo:e.memo||'',type:e.type,party:e.party||''})
+  if(v)lines.push({a:+a,v,b,date:e.date,id:e.id,memo:e.memo||'',type:e.type,party:e.party||'',pay:e.pay||''})
+ }
+ if(e.type==='Sales summary'){
+  for(const [a,v] of Object.entries(e.sums))line(a,v)
+  if(plus(lines,l=>l.v)!==0)throw Error('Journal imbalance')
+  return lines
  }
  const x=e.amount,t=e.vat||0
  if(!Number.isSafeInteger(x)||x<=0||!Number.isSafeInteger(t)||t<0||t>x)throw Error('Invalid value '+e.id)
@@ -38,6 +43,7 @@ export function post(e){
  case 'Credit note':line(4100,x-t);line(2100,t);line(e.account,-x);break
  case 'Received':line(1200,x);line(1300,t);line(e.account||2000,-x-t);break
  case 'Transfer':line(3200,x);line(1200,-x);line(1200,x,e.to);line(3200,-x,e.to);break
+ case 'Count gain':line(1200,x);line(5100,-x);break
  case 'Write-off':line(5100,x);line(1200,-x);break
  case 'Supplier payment':line(2000,x);line(e.account,-x);break
  case 'Expense':line(e.debit,x-t);line(1300,t);line(e.account,-x);break
@@ -117,4 +123,48 @@ export function demoBooks(data,inv,products,d){
   if(r)add('Credit note',0,1000,{account:1000,memo:'Price allowance',ref:r.id,vat:0})
  }
  return events
+}
+
+// Sales balances by shop up to and including a date. Kept when a period closes.
+export function salesUntil(events,until){
+ const sums={}
+ for(const e of events){
+  if(!['Sale','Sales summary'].includes(e.type)||e.date>until)continue
+  const s=sums[e.b]??={}
+  for(const l of post(e))s[l.a]=(s[l.a]||0)+l.v
+ }
+ return sums
+}
+export const summaryEvents=(sums,date,id)=>Object.entries(sums).map(([b,s])=>({id:'SUM-'+id+'-'+b,b,date,type:'Sales summary',amount:0,memo:'Earlier sales',sums:s}))
+// Closes that still stand after any reopening, oldest first.
+export function standing(history){
+ const out=[]
+ for(const h of history){
+  if(h.type==='Close')out.push(h)
+  else for(let i=out.length-1;i>=0;i--)if(out[i].after>h.after)out.splice(i,1)
+ }
+ return out
+}
+// One balanced document per shop and day, ready for a general journal import.
+// Business Central document numbers hold 20 characters, so long names get a short check code.
+export function docNo(date,b){
+ const n=b.replace(/[^A-Za-z0-9]/g,'').toUpperCase()
+ let h=7
+ for(const c of b)h=(h*31+c.charCodeAt(0))%46656
+ return 'PC-'+date.replaceAll('-','')+'-'+(n.length<=8&&n.length===b.length?n:n.slice(0,5)+h.toString(36).toUpperCase().padStart(3,'0'))
+}
+export function dailyJournal(events,branches,from,to,map={}){
+ const days={}
+ for(const e of events){
+  if(e.date<from||e.date>to)continue
+  for(const l of post(e)){
+   if(!branches.includes(l.b))continue
+   const d=days[l.date+'|'+l.b]??={}
+   d[l.a]=(d[l.a]||0)+l.v
+  }
+ }
+ return Object.keys(days).sort().flatMap(k=>{
+  const [date,b]=k.split('|'),no=docNo(date,b)
+  return Object.entries(days[k]).filter(x=>x[1]).map(([a,v])=>[date,no,map[a]||'',a,coa[a],b,'Pearl Chicken '+b,Math.max(v,0),Math.max(-v,0)])
+ })
 }

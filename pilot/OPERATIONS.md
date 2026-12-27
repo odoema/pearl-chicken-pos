@@ -22,3 +22,11 @@ Open the [hosted app](https://pearl-chicken-odoema.web.app/), sign in with the a
 ## Regression checks
 
 From pilot with dependencies installed, run node operations-test.mjs, node screens-test.mjs and node layout-test.mjs. Set BROWSER_CHANNEL to msedge for Edge. The browser tests use local synthetic data and intercept network requests. Run node run-emulator.mjs with FIRESTORE_JAR and JAVA_EXE configured. Set PEARL_UI to the installed jsdom package directory for register and shared operations integration tests. Never deploy the public rules template without substituting the project's approved administrator in a private release directory.
+
+## Recalls, storage and backups
+
+Opening a recall in Batch trace blocks that batch code at every shop. The server refuses to sell or transfer it. The person who opened the recall cannot release it.
+
+Operations records are stored per shop and month, up to 480 KB each. The older shared `operations` record is still read. Sold-out batches leave a shop's stock record 60 days after expiry; receipts and stock history keep them.
+
+`node backup.mjs save` in Google Cloud Shell copies the whole database to a dated file in the home folder. Download it and keep it elsewhere, because it holds staff emails and sales. `node backup.mjs check FILE` reads it back. `node backup.mjs restore FILE PROJECT` writes it into a named project and refuses if that project already has data. Automatic daily backups need the paid Firebase plan: `gcloud firestore backups schedules create --database='(default)' --recurrence=daily --retention=14w`.

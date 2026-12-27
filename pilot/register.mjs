@@ -39,11 +39,20 @@ export function register(store){
  async function close(tx,b,u,id,counted,count){
   const k=current(b,u),s=(await tx.get(k)).data()
   if(!s||s.id!==id||s.count!==count)throw Error('Shift changed. Refresh and recount.')
-  const end={...s,counted,variance:counted-s.float-s.cash,closed:now()}
+  const end={...s,counted,variance:counted-s.float-s.cash+(s.paid||0),closed:now()}
   tx.set(history(b,id),end);tx.delete(k)
   return end
  }
- return {current,history,open,close,writeSale}
+ async function payout(tx,b,u,p){
+  const k=current(b,u),s=(await tx.get(k)).data()
+  if(!s||s.id!==p.shift)throw Error('Shift changed. Reopen this screen.')
+  const paid=(s.paid||0)+p.amount
+  if(paid>s.float+s.cash)throw Error('There is not that much cash in the drawer.')
+  tx.set(ref('branches',b,'payouts',p.id),{...p,uid:u,created:now()})
+  tx.set(k,{...s,paid,payout:p.id,updated:now()})
+  return {...s,paid}
+ }
+ return {current,history,open,close,writeSale,payout}
 }
 export function earn(previous,receipt){
  return {points:(previous?.points||0)+1,last:receipt}

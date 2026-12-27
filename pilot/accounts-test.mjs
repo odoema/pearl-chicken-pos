@@ -48,3 +48,26 @@ assert.equal(g.closingCash,-6600)
 assert.equal(statements(fixtures,['Ntinda'],date(0),date(0)).end[1200],30000)
 assert.throws(()=>post({type:'Sale',amount:5000,account:1000,b:'Mukono'}))
 console.log('Passed purchase, settlement, credit, input and output VAT, transfer, write-off and missing-cost checks')
+
+// Closed totals replace old receipts without changing any figure.
+import {salesUntil,summaryEvents,standing,dailyJournal,docNo} from './accounts.mjs'
+{
+ const day=n=>'2026-11-'+String(n).padStart(2,'0'),events=[]
+ for(let i=1;i<=20;i++)for(const b of ['Mukono','Old Kampala'])events.push({id:b+i,b,date:day(i),type:'Sale',amount:11800*i,cost:5000*i,vat:1800*i,account:i%2?1000:1020,memo:'x'})
+ events.push({id:'c',b:'Mukono',date:day(12),type:'Credit note',amount:1180,vat:180,account:1000},{id:'g',b:'Mukono',date:day(13),type:'Count gain',amount:700,account:2000},{id:'o',b:'Mukono',date:day(1),type:'Opening',amount:9e6,debit:1200,account:3100})
+ const short=[...events.filter(e=>e.type!=='Sale'||e.date>day(10)),...summaryEvents(salesUntil(events,day(10)),day(10),'k')]
+ for(const scope of [['Mukono'],['Mukono','Old Kampala']]){
+  const x=statements(events,scope,day(11),day(20)),y=statements(short,scope,day(11),day(20))
+  for(const k of ['opening','turn','end','revenue','gross','profit','retained','assets','closingCash','flows'])assert.deepEqual(y[k],x[k],k)
+ }
+ // A second close can start from the first summary.
+ assert.deepEqual(salesUntil(short,day(15)),salesUntil(events,day(15)))
+ const h=[{type:'Close',after:'2026-01-31'},{type:'Close',after:'2026-02-28'},{type:'Reopen',after:'2026-01-31'},{type:'Close',after:'2026-03-31'}]
+ assert.deepEqual(standing(h).map(x=>x.after),['2026-01-31','2026-03-31'])
+ const rows=dailyJournal(events,['Mukono','Old Kampala'],day(11),day(20),{1000:'10100'})
+ const docs=Map.groupBy(rows,r=>r[1]);assert.equal(docs.size,20)
+ for(const [no,r] of docs){assert.ok(no.length<=20);assert.equal(r.reduce((n,x)=>n+x[7]-x[8],0),0);assert.equal(new Set(r.map(x=>x[5])).size,1)}
+ assert.equal(rows.find(r=>r[3]==='1000'||r[3]===1000)[2],'10100')
+ assert.notEqual(docNo(day(1),'New Site 1'),docNo(day(1),'New Site 12'));assert.equal(docNo(day(1),'Mukono'),'PC-20261101-MUKONO')
+ console.log('Closed totals, count gains and Business Central documents passed')
+}

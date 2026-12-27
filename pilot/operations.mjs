@@ -19,6 +19,7 @@ export function forecast(sales,products,inventory,day,days){
  const units=products.map(()=>0)
  for(const r of sales)for(const l of itemsOf(r,products))if(l.i>=0)units[l.i]+=l.q
  return units.map((n,i)=>{
+  if(!products[i][2])return {i,n,daily:0,...details(inventory,i,day,nextDate(day,3)),need:0}
   const d=details(inventory,i,day,nextDate(day,3)),daily=n/days
   return {i,n,daily,...d,need:Math.max(0,Math.ceil(daily*3)+d.limit-d.available)}
  })
@@ -111,14 +112,16 @@ export function operations(c){
    }catch(err){$('opsError').textContent=err.message}
   }
  }
- function create(title,type,fields,extra={},check=()=>{}){
+ // Run a stock change first; the record is only saved if it worked.
+ const after=(first,o,done)=>first?first(o).then(done).catch(e=>alert(e.message)):done()
+ function create(title,type,fields,extra={},check=()=>{},first){
   return action(title,()=>form(title,fields,o=>{
    if(o.ref&&group(data,type).some(x=>x.ref?.toLowerCase()===o.ref.toLowerCase()))throw Error('Reference already recorded.')
-   check(o);return update(type,{...extra,...o})
+   check(o);after(first,o,()=>update(type,{...extra,...o}))
   }))
  }
- function step(r,title,state,fields,check=()=>{}){
-  return action(title,()=>form(title,fields,o=>{check(o);return update(r.type,{...o,state},r)}))
+ function step(r,title,state,fields,check=()=>{},first){
+  return action(title,()=>form(title,fields,o=>{check(o);after(first,o,()=>update(r.type,{...o,state},r))}))
  }
  function list(type,draw,all=false){
   const rows=all?group(data,type):at(type)
@@ -164,7 +167,7 @@ export function operations(c){
    }))
    html+='<div class="opRanks">'+plan.sort((a,b)=>b.suggest-a.suggest).map(p=>'<div><b>'+esc(price(p.i))+'</b><small>'+p.available+' available · '+p.daily.toFixed(1)+' sold / day</small>'+(p.suggest?action('Request '+p.suggest+' packs',()=>update('load',{sku:p.i,qty:p.suggest,due:today,state:'Requested'})):'<small class="covered">Covered</small>')+'</div>').join('')+'</div><h2>Abattoir dispatch</h2>'
    html+=list('load',r=>val(price(r.sku),r.state,'Due '+r.due,r.qty+' requested',r.allocated!=null?r.allocated+' allocated':'Pending',r.lot||'',r.ref||'')+(
-    r.state==='Requested'?step(r,'Allocate','Allocated',[field('allocated','Packs allocated','number',r.qty,1,r.qty)]):
+    r.state==='Requested'?action('Text this request',()=>{location.href='sms:?body='+encodeURIComponent('Pearl Chicken '+r.b+' request '+r.id+': '+r.qty+' x '+price(r.sku)+', due '+r.due)})+step(r,'Allocate','Allocated',[field('allocated','Packs allocated','number',r.qty,1,r.qty)]):
     r.state==='Allocated'?step(r,'Dispatch','Dispatched',[field('lot','Batch code'),field('ref','Dispatch note')]):
     r.state==='Dispatched'?step(r,'Confirm delivery','Received',[field('accepted','Packs accepted','number',r.allocated,0,r.allocated),field('proof','Delivery proof / exception reference')],o=>o.receivedDate=today):
     val(r.accepted+' accepted',r.accepted===r.qty&&r.receivedDate<=r.due?'On time and in full':'Exception',r.proof)+action('Review stock receipt',()=>c.stock(b,r))))
@@ -182,11 +185,11 @@ export function operations(c){
    const lots=names.flatMap(name=>Object.entries(map[name].lots).map(([id,l])=>[l.code,name,price(l.sku),map[name].qty[id],l.expiry]))
    const matches=x=>String(x).toLowerCase().includes(trace.toLowerCase())
    const hits=lots.filter(r=>matches(r[0]))
-   html='<p>Search all shops by batch. Receipt coverage depends on batch capture and the selected date range. Use physical quarantine and your approved recall procedure. Recording a case here does not block tills.</p><form id="traceForm"><label>Batch code<input id="traceInput" maxlength="60" value="'+esc(trace)+'"></label><button>Trace network</button></form>'
+   html='<p>Search all shops by batch. Receipt coverage depends on batch capture and the selected date range. Opening a recall blocks the batch at every till straight away. A different person must release it. Still remove the packs from the shelf.</p><form id="traceForm"><label>Batch code<input id="traceInput" maxlength="60" value="'+esc(trace)+'"></label><button>Trace network</button></form>'
    const receipts=sales.filter(r=>r.batches?.some(matches)).slice(0,100).map(r=>[r.shop,r.id,eat(r.paidAt.toDate()),r.batches.join(' / ')])
    html+=val(hits.length+' lot locations',receipts.length+' linked sales shown (first 100)',sales.filter(x=>!x.batches?.length).length+' sales without batch links')
-   html+=create('Open recall','recall',[field('lot','Exact batch code','text',trace),note('Reason and owner')],{state:'Open'},o=>{if(!lots.some(l=>l[0]===o.lot))throw Error('Use an exact stock batch code.')})
-   html+=list('recall',r=>val(r.lot,r.note,r.state,r.proof||'')+(r.state==='Open'?step(r,'Record containment','Contained',[field('proof','Evidence for affected locations')]):r.state==='Contained'?step(r,'Conclude review','Closed',[field('decision','Release / disposal reference')]):val(r.decision)),true)
+   html+=create('Open recall','recall',[field('lot','Exact batch code','text',trace),note('Reason and owner')],{state:'Open'},o=>{if(!lots.some(l=>l[0]===o.lot))throw Error('Use an exact stock batch code.')},o=>c.hold(o.lot,true))
+   html+=list('recall',r=>val(r.lot,r.note,r.state,r.proof||'')+(r.state==='Open'?step(r,'Record containment','Contained',[field('proof','Evidence for affected locations')]):r.state==='Contained'?step(r,'Release to sale','Closed',[field('decision','Release reference')],()=>{},()=>c.hold(r.lot,false))+step(r,'Dispose','Closed',[field('decision','Disposal reference')]):val(r.decision)),true)
    html+=table(['Batch','Shop','Product','Quantity','Expiry'],hits)+table(['Shop','Receipt','Date','Lots'],receipts)
   }
   if(tab===5){
@@ -247,7 +250,7 @@ export function operations(c){
    html+=csv('Power BI sales',[['Workspace','Branch','DateEAT','Receipt','Payment','GrossUGX','VAT','COGS'],...sales.map(r=>[c.mode,r.shop,eat(r.paidAt.toDate()),r.id,r.method,r.total,r.tax??'',r.cost??''])])
    html+=csv('Power BI stock',[['Workspace','DateEAT','Branch','Item','Batch','Expiry','Packs'],...names.flatMap(n=>Object.entries(map[n].lots).map(([k,l])=>[c.mode,today,n,price(l.sku),l.code,l.expiry,map[n].qty[k]]))])
    html+=csv('Operations history',[['Workspace','Location','Date','Type','ID','Record'],...data.map(x=>[c.mode,x.b,x.date,x.type,x.id,JSON.stringify(x)])])
-   html+='<h2>Business Central · '+esc(b)+'</h2>'
+   html+='<p>For one daily file covering every shop, open Accounting and choose Business Central.</p><h2>Business Central · '+esc(b)+' receipt detail</h2>'
    const lines=focus.flatMap(c.journal)
    const codes=[...new Set(lines.map(l=>String(l.a)))]
    if(codes.length)html+=action('Map finance codes',()=>form('Stage account mappings',[field('dimension','Branch dimension','text',mapRows?.dimension||b),...codes.map(k=>field('gl'+k,k+' · '+c.coa[k],'text',mapRows?.['gl'+k]||''))],o=>update('mapping',o,mapRows)))
