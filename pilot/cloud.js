@@ -42,7 +42,7 @@ window.isManager=()=>admin
 window.manage=run(async()=>{
  if(!admin||sample)return;const staff=await getDocs(collection(db,'staff'))
  const codes=(await getDoc(ref('merchants',shop))).data()||{}
- show('Manage '+shop,'<p>All-branch administrator · '+safe(auth.currentUser.email)+'</p><label>Staff Google email<input id=email type=email placeholder="staff@example.com"></label><button class="full dark" id=add>Assign to '+shop+'</button><small>This replaces any previous branch assignment.</small>'+staff.docs.map(d=>'<p>'+safe(d.id)+' · '+safe(d.data().branch)+' <button class=revoke>Revoke</button></p>').join('')+'<hr><h3>Merchant codes</h3><small>Only enter codes verified by management. Blank disables payment.</small>MTN MoMo<input id=mtn inputmode=numeric>Airtel Money<input id=airtel inputmode=numeric><button class="full dark" id=codes>Save codes for '+shop+'</button>')
+ show('Manage '+shop,'<p>All-branch administrator · '+safe(auth.currentUser.email)+'</p><label>Staff Google email<input id=email type=email placeholder="staff@example.com"></label><button class="full dark" id=add>Assign to '+shop+'</button><small>This replaces any previous branch assignment.</small>'+staff.docs.map(d=>'<p>'+safe(d.id)+' · '+safe(d.data().branch)+' <button class=revoke>Revoke</button></p>').join('')+'<hr><h3>Merchant codes</h3><small>Only enter codes verified by management. Blank disables payment.</small><label>MTN MoMo<input id=mtn inputmode=numeric></label><label>Airtel Money<input id=airtel inputmode=numeric></label><button class="full dark" id=codes>Save codes for '+shop+'</button>')
  $('add').onclick=run(async()=>{
  const email=$('email').value.trim().toLowerCase()
  if(!email||!$('email').checkValidity()||email.includes('/')||email===auth.currentUser.email)return alert('Enter a valid staff Google email.')
@@ -72,7 +72,7 @@ window.report=run(async(all=false)=>{
  const groups=sample?list.map(b=>sample[b].sales.filter(r=>!r.day).slice().reverse()):await Promise.all(list.map(async b=>(await getDocs(query(collection(db,'branches',b,'sales'),where('paidAt','>=',start),orderBy('paidAt','desc')))).docs.map(d=>d.data())))
  if(!pos)return
  const sales=groups.flat(),sum=rows=>rows.reduce((n,r)=>n+r.total,0)
- show(sample?'DEMO · Daily close':'Daily close','<p>'+day+' · '+(all?'All shops':shop)+' · '+sales.length+' sales</p><h2>'+money(sum(sales))+'</h2><hr>'+['Cash','MTN MoMo','Airtel Money','Card'].map(m=>'<p class=row>'+m+'<b class=push>'+money(sum(sales.filter(r=>r.method===m)))+'</b></p>').join('')+'<input type=number id=counted placeholder="Cash counted excluding float"><b id=variance></b><button class="dark full" id=download>Export CSV</button>'+(admin&&!all?'<button class=full onclick="report(true)">Compare 18 branches</button>':'')+(all?list.map((s,i)=>'<p class=row>'+s+'<b class=push>'+money(sum(groups[i]))+'</b></p>').join(''):'')+sales.map(r=>'<button class="full ticket">'+safe(r.shop)+' · '+safe(r.id)+' · '+money(r.total)+'</button>').join(''))
+ show(sample?'DEMO · Daily close':'Daily close','<p>'+day+' · '+(all?'All shops':shop)+' · '+sales.length+' sales</p><h2>'+money(sum(sales))+'</h2><hr>'+['Cash','MTN MoMo','Airtel Money','Card'].map(m=>'<p class=row>'+m+'<b class=push>'+money(sum(sales.filter(r=>r.method===m)))+'</b></p>').join('')+'<input type=number id=counted placeholder="Cash counted excluding float"><b id=variance></b><button class="dark full" id=download>Export CSV</button>'+(admin&&!all?'<button class=full onclick="report(true)">Compare 18 branches</button>':'')+(all?list.map((s,i)=>'<p class=row>'+s+'<b class=push>'+money(sum(groups[i]))+'</b></p>').join(''):'')+sales.map(r=>'<button class="full ticket"><span>'+safe(r.shop)+' · '+safe(r.id)+'</span><b>'+money(r.total)+'</b></button>').join(''))
  $('counted').oninput=()=>{$('variance').textContent='Difference '+money(Number($('counted').value)-sum(sales.filter(r=>r.method==='Cash')))}
  modal.querySelectorAll('.ticket').forEach((b,i)=>b.onclick=()=>receipt(sales[i]))
  $('download').onclick=()=>{
@@ -84,7 +84,7 @@ window.report=run(async(all=false)=>{
 window.queueView=run(async()=>{
  const docs=sample?sample[shop].orders.map(r=>({data:()=>r,id:r.id,ref:r})):(await getDocs(query(coll('orders'),orderBy('created','desc'),limit(50)))).docs
  if(!pos)return
- show((sample?'DEMO · ':'')+shop+' pickups','<small>Latest 50 staff-entered pickups · Refresh to sync</small><button class=full onclick="queueView()">Refresh</button>'+(cart&&total?'<button class="full dark" id=hold>Save basket as pickup · '+money(total)+'</button>':'')+docs.map(d=>{let r=d.data();return '<hr><b>'+safe(d.id.slice(0,6))+' · '+money(r.total)+'</b><p>'+r.items.map(safe).join('<br>')+'</p><select class=status>'+['Received','Preparing','Ready','Collected','Cancelled'].map(s=>'<option '+(r.status===s?'selected':'')+' '+(s==='Received'?'disabled':'')+'>'+s+'</option>').join('')+'</select>'}).join(''))
+ show((sample?'DEMO · ':'')+shop+' pickups','<small>Latest 50 staff-entered pickups · Refresh to sync</small><button class=full onclick="queueView()">Refresh</button>'+(cart&&total?'<button class="full dark" id=hold>Save basket as pickup · '+money(total)+'</button>':'')+docs.map(d=>{let r=d.data();return '<hr><b>'+safe(d.id.slice(0,8))+' · '+money(r.total)+'</b><p>'+r.items.map(safe).join('<br>')+'</p><select class=status>'+['Received','Preparing','Ready','Collected','Cancelled'].map(s=>'<option '+(r.status===s?'selected':'')+' '+(s==='Received'?'disabled':'')+'>'+s+'</option>').join('')+'</select>'}).join(''))
  if($('hold'))$('hold').onclick=run(async()=>{const d=doc(coll('orders'));$('hold').disabled=true;if(sample)sample[shop].orders.unshift({id:d.id.slice(0,6),items:lines(cart),total,status:"Received"});else await setDoc(d,{uid:auth.currentUser.uid,items:lines(cart),total,status:'Received',created:serverTimestamp()});cart=carts[1]={};render();queueView()})
  modal.querySelectorAll('.status').forEach((el,i)=>{
  el.disabled=['Collected','Cancelled'].includes(docs[i].data().status);const a=document.createElement('button');a.textContent='Print pickup ticket';a.className='full';el.after(a)
@@ -315,7 +315,7 @@ function donut(rows,total){
  })
  return '<div class=split><div class=ring style="background:'+(total?'conic-gradient('+segments.join(',')+')':'#e6eaf4')+'"><div class=ringText>'+rows.length.toLocaleString('en-US')+' sales</div></div><div class=legend>'+legend.join('')+'</div></div>'
 }
-import {methods,sum,average,eat,nextDate,calculate,journal,itemsOf} from './analytics.mjs'
+import {methods,sum,average,eat,nextDate,niceDate,calculate,journal,itemsOf} from './analytics.mjs'
 let state,source,stocks,requestId=0
 const baseSites=Object.keys(shops),keys=baseSites.slice(),suspended=new Set()
 function resetSites(){
@@ -426,7 +426,7 @@ function paint(){
  const bind=(sel,fn)=>board.querySelectorAll(sel).forEach(el=>el.onclick=()=>fn(el))
  const metric=(key,name,value,desc,active)=>'<button class="kpi '+(active?'picked':'')+'" data-k="'+key+'" aria-pressed="'+!!active+'">'+name+'<strong>'+value+'</strong><span>'+desc+'</span></button>'
  const stockNames={available:'Available packs',low:'Low stock · SKU / branch',soon:'Expires within 3 days',expired:'Expired packs'}
- const pairs=[['branch',f.branch],['other',f.other],['method',f.method],['day',f.day],['stock',stockNames[f.stock]],['product',f.product&&skuName(+f.product)],['multi',f.multi&&'Multiple units'],['pending',f.pending&&'Open pickup branches'],['minimum',f.minimum&&'At least '+money(f.minimum)]]
+ const pairs=[['branch',f.branch],['other',f.other],['method',f.method],['day',f.day&&niceDate(f.day)],['stock',stockNames[f.stock]],['product',f.product&&skuName(+f.product)],['multi',f.multi&&'Multiple units'],['pending',f.pending&&'Open pickup branches'],['minimum',f.minimum&&'At least '+money(f.minimum)]]
  const chips=pairs.filter(x=>x[1]).map(([k,v])=>'<button class=chip data-clear="'+k+'">'+safe(v)+' ×</button>').join('')
  const dates=Object.keys(days).sort()
  const span=Math.round((Date.parse(f.to)-Date.parse(f.from))/86400000)+1
@@ -434,7 +434,7 @@ function paint(){
  const peak=Math.max(1,...Object.values(days))
  const trend=timeline.map(d=>{
  const n=days[d]||0
- return '<button class="'+(f.day===d?'picked':'')+'" title="'+d+' · '+money(n)+'" data-day="'+d+'"><b>'+(n>=1000000?(n/1000000).toFixed(1)+'m':n>=1000?Math.round(n/1000)+'k':n)+'</b><i style="height:'+Math.max(2,128*n/peak)+'px"></i><span>'+d.slice(5)+'</span></button>'
+ return '<button class="'+(f.day===d?'picked':'')+'" title="'+d+' · '+money(n)+'" data-day="'+d+'"><b>'+(n>=1000000?(n/1000000).toFixed(1)+'m':n>=1000?Math.round(n/1000)+'k':n)+'</b><i style="height:'+Math.max(2,128*n/peak)+'px"></i><span>'+niceDate(d,false)+'</span></button>'
  }).join('')
  const compare=f.other?'<section class=compare><h2>Branch comparison</h2><small>Same filters · Select a branch to focus</small><div class=versus>'+names.map(b=>{
  const r=byBranch[b],s=model.stocks(b)
@@ -450,10 +450,10 @@ function paint(){
  <div class="row tools"><b class=label>${workspace()} · ${sample?'Simulated figures':'Recorded sales'}</b><button id=reset>Reset filters</button><button id=refresh>Refresh</button><button id=export>Export CSV</button><button id=docs>Receipts & journal</button><button class=dark id=books>Accounting</button></div>
  <div class=filters>${select('scope','Branch',[['','All '+keys.length+' branches'],...keys.map(b=>[b,b])])}${select('compare','Compare with',[['','Select second branch'],...keys.filter(b=>b!==f.branch).map(b=>[b,b])])}<label>From · EAT<input id=from type=date value="${f.from}" max="${kDay()}"></label><label>Through · EAT<input id=to type=date value="${f.to}" max="${kDay()}"></label><button id=apply class=dark>Apply dates</button><button id=today>Today</button><button id=week>Last 7 days</button></div>
  <div class=chips>${chips||'<small>Select a chart, card or branch to filter. Select again to clear.</small>'}</div>
- ${sample?'<small>Sample dates · '+kDay(6)+' to '+kDay()+'</small>':''}
+ ${sample?'<small>Sample dates · '+niceDate(kDay(6))+' to '+niceDate(kDay())+'</small>':''}
  <div class=metrics>${metric('top','Sales · UGX',amount.toLocaleString('en-US'),'Focus leading branch',!!f.branch&&!f.other)}${metric('multi','Receipts',rows.length.toLocaleString('en-US'),'Multi-unit baskets',f.multi)}${metric('minimum','Average basket',money(avg),'At or above average',!!f.minimum)}${metric('pending','Open pickups',names.reduce((n,b)=>n+pending(b),0),'Branches with pickups',f.pending)}</div>
  ${compare}
- <div class=chartPair>${area('Sales by day','UGX · Select a date · '+(f.day||f.from+' to '+f.to),'<div class=timeline><div class=columns style="grid-template-columns:repeat('+Math.max(1,timeline.length)+',minmax(42px,1fr))">'+(trend||'No sales')+'</div></div><div class=readout>'+money(amount)+'</div>')}${area('Payment mix','Select a segment or payment method',donut(rows,amount))}</div>
+ <div class=chartPair>${area('Sales by day','UGX · Select a date · '+(f.day?niceDate(f.day):niceDate(f.from)+' to '+niceDate(f.to)),'<div class=timeline><div class=columns style="grid-template-columns:repeat('+Math.max(1,timeline.length)+',minmax(42px,1fr))">'+(trend||'No sales')+'</div></div><div class=readout>'+money(amount)+'</div>')}${area('Payment mix','Select a segment or payment method',donut(rows,amount))}</div>
  <section class=stockPanel><div class="row tools"><h2>Inventory</h2><button class=push id=moves>Movements</button><button id=manageStock class=dark>Manage stock</button></div><div class=metrics>${Object.entries(stockNames).map(([k,label])=>'<button data-stock="'+k+'" class="stockCard '+k+(k===f.stock?' picked':'')+'">'+label+'<strong>'+roll(stockRows,k).toLocaleString('en-US')+'</strong></button>').join('')}</div><small>Current batches and open pickups at matching branches. Product and stock filters select whole receipts containing matching items.</small></section>
  <div class=panels><div>${area('Products in matching baskets','Units sold · Select a product','<div class=productList>'+ (productBars||'No matching sales')+'</div>')}${area('Stock by branch','Current packs · Select a row','<div class=heatLine><b>Branch</b><b>Available</b><b>Due soon</b><b>Expired</b></div>'+stockHeat)}</div>
  ${area('Branch ranking','All branches · Other filters applied',rank.map(([b,n],i)=>'<button data-branch="'+b+'" class="ranking '+([f.branch,f.other].includes(b)?'chosen':'')+'"><div class=row>'+(i+1)+'. '+b+'<b class=push>'+money(n)+'</b></div><div class=meter><i style="width:'+100*n/Math.max(1,rank[0][1])+'%"></i></div></button>').join(''))}</div>`
@@ -492,7 +492,7 @@ function documents(rows){
  const sorted=rows.slice().sort((a,b)=>b.paidAt.toDate()-a.paidAt.toDate())
  function find(){
  const list=sorted.filter(r=>(r.shop+' '+r.id).toLowerCase().includes($('lookup').value.toLowerCase()))
- $('results').innerHTML='<small>Showing '+Math.min(50,list.length)+' of '+list.length+'</small>'+list.slice(0,50).map(r=>'<button class=full>'+safe(r.shop+' · '+r.id)+' · '+money(r.total)+'</button>').join('')
+ $('results').innerHTML='<small>Showing '+Math.min(50,list.length)+' of '+list.length+'</small>'+list.slice(0,50).map(r=>'<button class="full ticket"><span>'+safe(r.shop+' · '+r.id)+'</span><b>'+money(r.total)+'</b></button>').join('')
  $('results').querySelectorAll('button').forEach((el,i)=>el.onclick=()=>receipt(list[i]))
  }
  $('lookup').oninput=find;find()
@@ -500,7 +500,7 @@ function documents(rows){
 
 import {coa,plus,vat,wallets,saleCost,post,statements,demoBooks,movement,saleEvent,stockValue} from './accounts.mjs'
 let simEvents=[],books=[],bookInv={},bookUI={},bookChecks=[],bookVersion=0
-const fmt=n=>n<0?'('+(-n).toLocaleString('en-US')+')':n.toLocaleString('en-US')
+const fmt=n=>n<0?'('+(-n).toLocaleString('en-US')+')':(n||0).toLocaleString('en-US')
 const accounts=Object.keys(coa).map(Number)
 const currencyCodes=[1000,1010,1020,1030,1040]
 const expenses=accounts.filter(n=>n>=6000&&n!==6060)
@@ -508,7 +508,8 @@ const bookTabs=['Overview','Period locks','Audit trail','Income statement','Bala
 function forgetBooks(){closed="";periodLog=[];otherLog=[];auditRows=[];demoRecs=[];bookVersion++;books=[];bookInv={};bookChecks=[];simEvents=[];bookUI={}}
 function getBooksSelection(){return bookUI.branch?[bookUI.branch]:keys}
 function table(headers,rows){
- return '<div class=tableWrap><table><thead><tr>'+headers.map(x=>'<th>'+safe(x)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(x=>'<td>'+safe(typeof x==='number'?fmt(x):String(x??''))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'
+ const first=rows[rows.length-1]||[],total=/^(Total|Net revenue|Gross profit|Operating result|Closing|Liabilities and equity|Net cash)/
+ return '<div class="tableWrap'+(headers.length===2?' two':'')+'"><table><thead><tr>'+headers.map((x,i)=>'<th'+(typeof first[i]==='number'?' class=num':'')+'>'+safe(x)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr'+(total.test(r[0])?' class=total':'')+'>'+r.map(x=>'<td'+(typeof x==='number'?' class=num':'')+'>'+safe(typeof x==='number'?fmt(x):String(x??''))+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'
 }
 function tabs(){
  return bookTabs.map(t=>'<button class="'+(bookUI.tab===t?'active':'')+'" data-report="'+t+'">'+t+'</button>').join('')
@@ -669,12 +670,14 @@ function renderBooks(){
  <div class="row tools">${actions}</div><div id=bookTable>${table(headers,visible)}</div>
  ${paginate?'<div class="row tools"><button id=prev>Previous</button><span>'+Math.min(start+1,allRows.length)+'–'+Math.min(start+40,allRows.length)+' of '+allRows.length+'</span><button id=next>Next</button></div>':''}
  <small>${sample?'Illustrative costs and exempt sales assumed for this demo. ':''}Management records · No fiscal submission · Use the full branch ledger for reporting, independent of sales chart filters.</small></section>`
+ const strip=board.querySelector('.bookTabs'),on=strip.querySelector('.active')
+ strip.scrollLeft=on.offsetLeft-strip.offsetLeft-(strip.clientWidth-on.offsetWidth)/2
  const rerender=()=>{u.page=0;renderBooks()}
  if($('changePeriod'))$('changePeriod').onclick=run(adjustPeriod)
  $('backSales').onclick=()=>dashboard(true)
  branchHeader(u.branch);$('bookBranch').value=u.branch;$('bookBranch').onchange=e=>{u.branch=e.target.value;rerender()}
  $('datesBook').onclick=()=>{const a=$('startBooks').value,b=$('endBooks').value;if(!a||!b||a>b||b>kDay())return alert('Check the date range.');u.from=a;u.to=b;rerender()}
- board.querySelectorAll('[data-report]').forEach(el=>el.onclick=()=>{u.tab=el.dataset.report;rerender();board.querySelector('.bookTabs .active')?.scrollIntoView({block:'nearest',inline:'nearest'})})
+ board.querySelectorAll('[data-report]').forEach(el=>el.onclick=()=>{u.tab=el.dataset.report;rerender()})
  $('postBook').onclick=()=>newEntry('Expense')
  $('buy').onclick=()=>inventory(u.branch||shop)
  $('refreshBooks').onclick=run(loadBooks)
@@ -970,7 +973,8 @@ window.checkTill=localError(async()=>{
 })
 window.paymentFields=()=>{
  const offline=!navigator.onLine&&!sample
- $('method').insertAdjacentHTML('afterend','<div id=verifyPay></div><label>Optional loyalty card<input id=member maxlength=40 placeholder="Anonymous card ID"></label>'+tool('newCard','Issue new card'))
+ $('method').insertAdjacentHTML('afterend','<div id=verifyPay></div>')
+ $('cash').insertAdjacentHTML('afterend','<div class=loyaltyRow><label>Loyalty card · optional<input id=member maxlength=40 placeholder="Anonymous card ID"></label>'+tool('newCard','Issue new card')+'</div>')
  $('newCard').onclick=()=>{$('member').value=uuid().slice(0,18).toUpperCase()}
  if(offline){
   $('member').dataset.offline='yes';$('method').disabled=true;$('member').disabled=true;$('newCard').disabled=true
@@ -984,7 +988,7 @@ window.paymentFields=()=>{
   box.innerHTML=''
   if(!networks.includes(method))return
   const mtn=method===networks[0],dial=mtn?'*165*3#':'*185#'
-  box.innerHTML='<p id=merchant>Checking merchant…</p><label>Verified network transaction reference<input id=payRef maxlength=40></label><label><input style="width:auto" id=checkedPay type=checkbox> I checked the recipient, amount and reference in the merchant account</label>'
+  box.innerHTML='<p id=merchant>Checking merchant…</p><label>Verified network transaction reference<input id=payRef maxlength=40></label><label class=check><input id=checkedPay type=checkbox><span>I checked the recipient, amount and reference in the merchant account</span></label>'
   const el=$('merchant')
   let code
   if(!sample)try{code=(await getDoc(ref('merchants',shop))).data()?.[mtn?'mtn':'airtel']}catch{}

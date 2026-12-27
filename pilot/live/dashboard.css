@@ -129,3 +129,146 @@ body:has(#ops) nav #branch{display:none}
  #ops .row label,#ops select,#traceInput{width:100%}
  #ops .opTabs button{font-size:14px}
 }
+
+/* ------------------------------------------------------------------
+   Visual system. Last block on purpose: it settles the earlier rules.
+   ------------------------------------------------------------------ */
+:root{--navy:#141c51;--red:#da1739;--gold:#ffcf42;--line:#e1e4ee;--muted:#5d6480;--soft:#f3f5fa}
+.num{text-align:right!important}
+button:disabled,.red:disabled{opacity:1;background:#e8eaf1;color:#747b93;filter:none}
+dialog h2:focus{outline:none}
+label.check{display:flex;gap:10px;align-items:flex-start;margin:4px 0 16px;line-height:1.45;font-weight:400}
+label.check input{flex:none;width:20px;height:20px;min-height:0;margin:1px 0 0;accent-color:var(--navy)}
+.pilotBar{background:var(--gold);color:var(--navy);text-align:center;padding:6px 3%;font-size:13px;line-height:1.35}
+
+@media screen{
+ /* Header */
+ header{border-bottom:0}
+ nav{padding:9px 0;min-height:84px}
+ nav img{width:66px;height:66px;object-fit:contain}
+ body:has(#board:not([hidden])) nav #branch{display:none}
+
+ /* Shop */
+ #filters button{flex:0 1 auto;padding:10px 20px}
+ #grid article{padding:0;overflow:hidden;border-radius:16px;transition:box-shadow .15s,border-color .15s}
+ #grid article:hover{border-color:#c9cee0;box-shadow:0 8px 22px #151d5114}
+ #grid article>:not(figure){margin-inline:16px}
+ #grid article h3{margin-top:14px}
+ #grid article small{margin-block:3px 12px}
+ #grid article .row{padding-bottom:16px}
+ #grid article .row button{border-radius:11px;line-height:1.3;padding:3px 0;display:grid;place-items:center}
+ figure{width:100%;aspect-ratio:auto;margin:0;padding:12px 0;background:#f4f1ec;display:grid;place-items:center}
+ figure::before{content:"";width:min(74%,190px);aspect-ratio:1;background:url(menu.webp) var(--x) var(--y)/418% 418%;mix-blend-mode:multiply}
+
+ /* Till side panel: secondary tools share rows, so payment stays in view */
+ #extra{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+ #extra:empty{display:none}
+ #extra>*{margin:0;min-width:0}
+ #extra .full{padding:11px 8px;font-size:13.5px;min-height:46px}
+ #extra #desk,#extra .dark,#extra small,#extra>:only-child{grid-column:1/-1}
+
+ /* Dialog lists */
+ .ticket{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0;padding:12px 4px;border:0;border-bottom:1px solid var(--line);border-radius:0;font-weight:500;text-align:left}
+ .ticket:hover{background:var(--soft);filter:none}
+ #cash label,.loyaltyRow label{display:block}
+ #cash #change{display:block;margin:-3px 0 14px;padding:11px 14px;border-radius:10px;background:var(--soft)}
+ #cash #change:empty{display:none}
+ .loyaltyRow{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:14px;margin-top:4px}
+ .loyaltyRow label{flex:1 1 11rem}
+ .loyaltyRow input{margin-bottom:0}
+ .loyaltyRow .full{flex:0 1 auto;width:auto;margin:0;padding:11px 14px;min-height:44px;font-size:14px}
+
+ /* Management screens */
+ #board{width:min(1340px,94%)}
+ #board .tools{gap:8px;margin-bottom:14px}
+ #board .tools h1,#board .tools h2,#board .tools .label{margin-right:auto}
+ #board .tools h1:has(+.label){margin-right:4px}
+ #board .label{border-radius:30px;padding:8px 15px;font-size:13px}
+ #board .stockPanel .tools>button{flex:0 1 auto}
+ #board .stockPanel .stockCard{min-height:92px}
+ #board .metrics strong{font-size:clamp(17px,1.75vw,25px)}
+ #board .panels{grid-template-columns:repeat(3,minmax(0,1fr));align-items:start}
+ #board .panels>div{display:contents}
+ #board .panels article{margin:0;padding:20px}
+ .productList{max-height:none;overflow:visible}
+ .bookPaper>:is(p,small):first-child{margin-top:0}
+ .kpi:not(:first-child):hover{border-color:#aab2d0}
+
+ /* Tables: fill the panel, align numbers right and words left */
+ #board .tableWrap table,dialog .tableWrap table{min-width:100%}
+ .tableWrap{border:1px solid var(--line);border-radius:12px;scrollbar-gutter:auto}
+ .tableWrap th,.tableWrap td{text-align:left;padding-inline:14px}
+ .tableWrap tbody tr:last-child td{border-bottom:0}
+ .tableWrap tr.total td{font-weight:700;border-top:1px solid #b9c0d8;background:#eef1f9}
+ .tableWrap.two{max-width:660px}
+
+ /* Operations */
+ #ops .opTabs button{font-size:14px}
+ #ops .opRanks>*{display:flex;flex-direction:column;align-items:stretch;gap:7px;padding:15px}
+ #ops .opRanks b,#ops .opRanks span,#ops .opRanks meter,#ops .opRanks small{margin:0;font-weight:400}
+ #ops .opRanks b{font-weight:700}
+ #ops .opRanks span{font-weight:700;font-size:1.2rem}
+ #ops .opRanks small{font-size:13px}
+ #ops .opRanks div button{align-self:flex-start;margin:auto 0 0;padding:9px 13px;font-size:14px}
+ #ops .opRanks .covered{color:#08705f;font-weight:600;margin-top:auto}
+ #ops meter{height:7px;appearance:none;-webkit-appearance:none;border:0;border-radius:8px;background:#e8ebf4;overflow:hidden}
+ #ops meter::-webkit-meter-inner-element{display:block}
+ #ops meter::-webkit-meter-bar{height:7px;border:0;border-radius:8px;background:#e8ebf4}
+ #ops meter::-webkit-meter-optimum-value{background:#233778;border-radius:8px}
+ #ops meter::-moz-meter-bar{background:#233778}
+ #ops .bookPaper>button{margin:4px 8px 8px 0}
+ #ops .opLine,#ops .opLine>div{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px}
+ #ops .opLine>div{flex:1 1 100%}
+ #ops .opLine small{flex:1 0 100%;margin:0;font-size:13px}
+ #ops .opLine p{flex:1 1 22rem;margin:0;font-weight:500}
+ #ops .opLine button{background:white;color:var(--navy);margin:0;padding:9px 14px;font-size:14px}
+ #ops #traceForm{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin:14px 0}
+ #ops #traceForm label{flex:0 1 22rem}
+ #ops #traceForm :is(input,button){margin:0}
+ #ops #traceForm input{width:100%;margin-top:6px}
+}
+@media screen and (max-width:1120px){
+ #board .panels{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #board .panels>article{grid-column:1/-1}
+}
+@media screen and (max-width:830px){
+ nav{min-height:0;padding:8px 0;gap:8px}
+ nav img{width:48px;height:48px}
+ nav #branch{order:3;flex:1 1 9rem;max-width:none;margin:0}
+ nav #mode{margin-left:auto}
+ nav #install{order:4;flex:none}
+ #grid article,#grid article:nth-child(n){padding:0}
+ #grid article>:not(figure){margin-inline:12px}
+ #grid article h3{min-height:0;margin-top:11px}
+ #grid article small{min-height:0;margin-block:2px 9px}
+ #grid article .row{padding-bottom:12px}
+ #filters{gap:7px}
+ #filters button{padding:9px 14px}
+ #mobile{box-shadow:0 6px 20px #141c5140}
+ #board .panels{grid-template-columns:minmax(0,1fr)}
+ /* One swipeable row of tabs keeps the report itself on the first screen */
+ #board .bookTabs,#ops .opTabs{display:flex;flex-wrap:nowrap;overflow-x:auto;gap:7px;margin:12px 0 16px;padding:3px 0 9px;scrollbar-width:none}
+ #board .bookTabs::-webkit-scrollbar,#ops .opTabs::-webkit-scrollbar{display:none}
+ #board .bookTabs button,#ops .opTabs button{flex:none;max-width:85vw;white-space:nowrap;font-size:14px;padding:10px 14px}
+}
+@media screen and (max-width:600px){
+ .pilotBar{font-size:12px}
+ #board .tools h1{width:100%}
+ #board .tools h1:has(+.label){width:auto}
+ #board .label{width:auto;font-size:12px;padding:7px 12px}
+ #board .tools>button{flex:1 1 auto;font-size:13px;padding:9px 11px}
+ #board .stockPanel .tools>button{flex:1 1 40%}
+ #board .filters label{flex:1 1 8.5rem}
+ #board .metrics,#board .stockPanel .metrics{grid-template-columns:repeat(auto-fit,minmax(min(100%,max(8.2rem,calc(50% - 8px))),1fr))}
+ #board .metrics strong,#board .metrics article strong{font-size:clamp(14px,4vw,18px)}
+ #ops .opRanks{grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr))}
+ #ops .opRanks>*{padding:12px}
+ #ops .opRanks span{font-size:1rem}
+ .tableWrap th,.tableWrap td{padding-inline:10px}
+ .bookPaper:has(.tableWrap.two) .tools:first-child::after{content:none}
+}
+@media screen and (max-width:600px){
+ #board .columns{gap:1px}
+ #board .columns button{font-size:11px;padding-inline:1px}
+ #ops .opRanks div button{padding:9px 8px;font-size:13px}
+}

@@ -1,4 +1,4 @@
-import {itemsOf,eat,nextDate,sum} from './analytics.mjs'
+import {itemsOf,eat,nextDate,sum,niceDate} from './analytics.mjs'
 import {details} from './inventory.mjs'
 
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
@@ -12,7 +12,8 @@ const amount=(name,label,value='',min=1)=>field(name,label,'number',value,min)
 const pick=(name,label,a,value)=>field(name,label,a,value)
 const date=(name,label,d)=>field(name,label,'date',d)
 const note=label=>field('note',label)
-const table=(heads,rows)=>'<div class="tableWrap" tabindex="0"><table><thead><tr>'+heads.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'
+const numeric=v=>/^(UGX )?-?[\d,.]+%?$|^—$/.test(String(v))
+const table=(heads,rows)=>'<div class="tableWrap" tabindex="0"><table><thead><tr>'+heads.map((h,i)=>'<th'+(rows.length&&numeric(rows[0][i])?' class=num':'')+'>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(v=>'<td'+(numeric(v)?' class=num':'')+'>'+esc(v)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'
 const card=(title,value,sub)=>'<article><span>'+esc(title)+'</span><strong>'+esc(value)+'</strong><span>'+esc(sub)+'</span></article>'
 export function forecast(sales,products,inventory,day,days){
  const units=products.map(()=>0)
@@ -112,7 +113,7 @@ export function operations(c){
   const rows=all?group(data,type):at(type)
   return rows.map(r=>'<div class="opLine"><div><small>'+esc(r.b+' · '+r.date+' · '+r.id)+'</small>'+draw(r)+'</div></div>').join('')||'<p>No records in this view.</p>'
  }
- const val=(...items)=>'<p>'+items.map(esc).join(' · ')+'</p>'
+ const val=(...items)=>'<p>'+items.filter(x=>x!=='').map(esc).join(' · ')+'</p>'
  const csv=(title,rows)=>action(title,()=>c.exportFile(title.replaceAll(' ','-'),rows))
  function render(){
   if(!valid())return
@@ -125,7 +126,7 @@ export function operations(c){
   let html=''
   if(tab===0){
    const salesTotal=add(rows,x=>x.amount),open=group(data,'case').filter(x=>x.state!=='Resolved')
-   html=metric([card('Network sales',money(salesTotal),period+' days · '+names.length+' tills'),card('Receipts',sales.length,'Selected sales period'),card('Quality reviews',group(data,'temp').filter(x=>x.state==='Review').length,'Network · open'),card('Customer cases',open.length,'Network · unresolved')])
+   html=metric([card('Network sales',money(salesTotal),period+' days · '+names.length+' tills'),card('Receipts',sales.length.toLocaleString('en-US'),'Selected sales period'),card('Quality reviews',group(data,'temp').filter(x=>x.state==='Review').length,'Network · open'),card('Customer cases',open.length,'Network · unresolved')])
    html+='<h2>Branch contribution</h2><p>Gross contribution uses sales less recorded VAT and cost of sales. For net results including expenses and credits, use Accounting.</p>'+btn('books','Branch profit & loss','dark')
    html+='<div class="opRanks">'+rows.sort((a,b)=>b.amount-a.amount).map(r=>'<button data-shop="'+esc(r.name)+'"><b>'+esc(r.name)+'</b><span>'+money(r.amount)+'</span><meter min="0" max="'+Math.max(1,...rows.map(x=>x.amount))+'" value="'+r.amount+'"></meter><small>Gross contribution · '+(r.margin==null?'Cost missing':money(r.margin))+'</small></button>').join('')+'</div>'
   }
@@ -147,7 +148,7 @@ export function operations(c){
     if(o.due<today)throw Error('Choose today or later.')
     return update('load',{...o,sku:labels.indexOf(o.item),state:'Requested'})
    }))
-   html+='<div class="opRanks">'+plan.sort((a,b)=>b.suggest-a.suggest).map(p=>'<div>'+val(price(p.i),p.available+' available',p.daily.toFixed(1)+'/day')+(p.suggest?action('Request '+p.suggest+' packs',()=>update('load',{sku:p.i,qty:p.suggest,due:today,state:'Requested'})):'Covered')+'</div>').join('')+'</div><h2>Abattoir dispatch</h2>'
+   html+='<div class="opRanks">'+plan.sort((a,b)=>b.suggest-a.suggest).map(p=>'<div><b>'+esc(price(p.i))+'</b><small>'+p.available+' available · '+p.daily.toFixed(1)+' sold / day</small>'+(p.suggest?action('Request '+p.suggest+' packs',()=>update('load',{sku:p.i,qty:p.suggest,due:today,state:'Requested'})):'<small class="covered">Covered</small>')+'</div>').join('')+'</div><h2>Abattoir dispatch</h2>'
    html+=list('load',r=>val(price(r.sku),r.state,'Due '+r.due,r.qty+' requested',r.allocated!=null?r.allocated+' allocated':'Pending',r.lot||'',r.ref||'')+(
     r.state==='Requested'?step(r,'Allocate','Allocated',[field('allocated','Packs allocated','number',r.qty,1,r.qty)]):
     r.state==='Allocated'?step(r,'Dispatch','Dispatched',[field('lot','Batch code'),field('ref','Dispatch note')]):
@@ -239,7 +240,9 @@ export function operations(c){
    if(mapRows&&codes.length&&codes.every(k=>mapRows['gl'+k]))html+=csv('BC journal staging',[['Workspace','Posting Date','Document No.','Account No.','Branch Dimension','Debit UGX','Credit UGX'],...lines.map(l=>[c.mode,l.date,l.id,mapRows['gl'+l.a],mapRows.dimension,Math.max(0,l.v),Math.max(0,-l.v)])])
    else html+=val(codes.length?'Map each account before staging.':'No sales for this branch in range.')
   }
-  root.innerHTML='<section id="ops"><div class="row tools"><h1>'+tabs[tab]+'</h1>'+btn('sales','Sales dashboard')+btn('books','Accounting')+'</div><div class="row tools"><b class="label">'+c.mode+(demo?' · Simulated · resets on exit':' · Admin records')+'</b><span>Sales '+esc(from)+' – '+esc(to)+' · All tenders</span><label>Operating location <select id="opBranch">'+allLocs.map(n=>'<option '+(b===n?'selected':'')+'>'+esc(n)+'</option>').join('')+'</select></label></div><div class="opTabs">'+tabs.map((t,i)=>btn('t'+i,t,tab===i?'active':'')).join('')+'</div><section class="bookPaper">'+html+'</section></section>'
+  root.innerHTML='<section id="ops"><div class="row tools"><h1>'+tabs[tab]+'</h1>'+btn('sales','Sales dashboard')+btn('books','Accounting')+'</div><div class="row tools"><b class="label">'+c.mode+(demo?' · Simulated · resets on exit':' · Admin records')+'</b><span>Sales '+esc(niceDate(from))+' – '+esc(niceDate(to))+' · All tenders</span><label>Operating location <select id="opBranch">'+allLocs.map(n=>'<option '+(b===n?'selected':'')+'>'+esc(n)+'</option>').join('')+'</select></label></div><div class="opTabs">'+tabs.map((t,i)=>btn('t'+i,t,tab===i?'active':'')).join('')+'</div><section class="bookPaper">'+html+'</section></section>'
+  const strip=root.querySelector('.opTabs'),on=strip.querySelector('.active')
+  strip.scrollLeft=on.offsetLeft-strip.offsetLeft-(strip.clientWidth-on.offsetWidth)/2
   $('opBranch').onchange=e=>{b=e.target.value;render()}
   const ops=$('ops')
   ops.onclick=e=>{

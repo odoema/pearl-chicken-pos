@@ -45,7 +45,7 @@ async function check(name,action){
    for(const e of els){
     if(e.matches('input,select,svg,figure'))continue
     // Long reports and charts must scroll within their panel, never the page.
-    if(e.matches('.timeline,.tableWrap,article:has(> .heatLine)')&&getComputedStyle(e).overflowX==='auto'&&e.clientWidth<=innerWidth)continue
+    if(e.matches('.timeline,.tableWrap,.bookTabs,.opTabs,article:has(> .heatLine)')&&getComputedStyle(e).overflowX==='auto'&&e.clientWidth<=innerWidth)continue
     const x=e.scrollWidth-e.clientWidth,y=e.scrollHeight-e.clientHeight
     if(x>1||y>3&&e.matches('button,.ring,.ringText,.columns,.kpi,article'))result.push(e.textContent.slice(0,22)+' '+x+' '+getComputedStyle(e).overflowX+' '+(e.id||e.className||e.tagName)+':'+(x>1?'width':'height'))
    }

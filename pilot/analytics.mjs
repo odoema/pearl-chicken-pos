@@ -3,6 +3,8 @@ export const sum=rows=>rows.reduce((s,r)=>s+r.total,0)
 export const average=rows=>rows.length?Math.round(sum(rows)/rows.length):0
 const fmt=new Intl.DateTimeFormat('sv-SE',{timeZone:'Africa/Kampala'})
 export const eat=d=>fmt.format(d)
+// Display only. Stored and exported dates stay ISO.
+export const niceDate=(d,year=true)=>new Date(d+'T00:00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'short',timeZone:'UTC',...(year?{year:'numeric'}:{})})
 export const nextDate=(date,n=1)=>new Date(Date.parse(date)+86400000*n).toISOString().slice(0,10)
 export function itemsOf(r,products){
  return r.items.map(text=>{
