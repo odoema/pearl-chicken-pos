@@ -1,6 +1,14 @@
 # Accounting and reporting guide
 
-Sign in to the [Firebase pilot](https://pearl-chicken-odoema.web.app/) as the designated administrator. Select **Accounting** in the sales dashboard. Look for **DEMO** before rehearsing. The public Pages sandbox does not connect to the ledger.
+Sign in to the [Firebase pilot](https://pearl-chicken-odoema.web.app/?pilot=25) as owner or Finance. Open **Accounting** from the dashboard. Confirm **DEMO** before rehearsing.
+
+## Journal rehearsal
+
+Select a branch and period in **Retail operations → Data exchange**. Map each finance code and branch dimension. Run **Run local journal check**. Review unbalanced entries, missing mappings and conflicting document IDs before exporting. Repeating the check identifies previously checked documents in that branch during the current Operations session. Closing the view clears that memory. Exporting twice can still produce duplicate files. No entries are sent to Business Central or URA.
+
+Accounting loads receipts in pages of 400. Refreshes can reuse immutable receipts for the same session, branch and opening balance cutoff. The last timestamp is read again so simultaneous receipts are included. The first load can still read extensive history.
+
+The accounting audit trail covers financial events. The Auditor workspace separately shows operations snapshots. Accepting a shipment records delivery evidence only. Record the inventory receipt and supplier details separately.
 
 ## Ten-minute walkthrough
 

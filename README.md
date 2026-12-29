@@ -1,10 +1,20 @@
 # Biyinzika Retail Intelligence
 
-Biyinzika Retail Intelligence is an independent management pilot for Pearl Chicken. The public shop and branch tills retain the Pearl Chicken brand. The management dashboard starts with 18 simulated locations and 19 product variants. Those locations are a demonstration scope, not a verified count of active outlets.
+Biyinzika Retail Intelligence is an independent retail pilot for Pearl Chicken. Version 25 covers 18 simulated locations. The catalogue has 23 variants, including four packs held off sale until a manager sets a price. Confirm the actual outlet list and prices before rollout.
 
 [Open the Firebase pilot](https://pearl-chicken-odoema.web.app/?pilot=25) · [Public ordering sandbox](https://odoema.github.io/pearl-chicken-pos/) · [Operations guide](pilot/OPERATIONS.md) · [Register guide](pilot/REGISTER.md)
 
-[Release 25 guide, role assignments and validation](pilot/RELEASE-25.md)
+## Version 25
+
+| Goal | Where to start |
+| --- | --- |
+| Review performance across branches | Refresh Sales overview and publish a dated, read-only [director briefing](pilot/RELEASE-25.md#owner-setup). |
+| Investigate cash and inventory exceptions | Open Retail operations for cash less verified deposits, low stock, approaching expiry and quarantine totals. |
+| Receive a shipment | Use the [shipment desk](pilot/OPERATIONS.md#live-shipments) to record requests, allocation, dispatch and acceptance. Post inventory separately. |
+| Track a pickup | Send a request by SMS or WhatsApp and keep its private code. [Staff acknowledgement](pilot/REGISTER.md#public-orders) enables status tracking. |
+| Review controls | Inspect saved operations revisions as Auditor or run a [journal rehearsal](pilot/ACCOUNTING.md#journal-rehearsal) before exporting. |
+
+[Release guide](pilot/RELEASE-25.md) · [Test results](pilot/EMULATOR-RESULTS.md) · [Build and recovery](pilot/README.md)
 
 ## Management demonstration
 
@@ -33,19 +43,19 @@ Use two representative shops and one dispatch contact. In days 1–7, agree cont
 | Workspace | Storage | Access |
 | --- | --- | --- |
 | Repository root on Pages | Device-local sandbox | Public, simulated checkout |
-| Firebase shop | Menu cached by service worker | Public, user sends pickup SMS |
-| Administrator demo | Read-only Firestore snapshots and temporary in-memory edits | Administrator only |
-| Live staff till | Firestore sales and pickup tickets | Assigned Google account or administrator |
+| Firebase shop | Cached menu and optional device-local basket | Public requests and individual status lookups |
+| Management demo | Read-only Firestore snapshots and temporary in-memory edits | Owner, manager and finance |
+| Live staff till | Firestore sales and pickup tickets | Cashier at assigned branch, manager or owner |
 
 Live sales are append-only through the client. Opening the dashboard in live mode reads the selected sales period and the current open queue. Refresh for changes. Confirmed receipts and operational writes require connectivity. An already open shift can queue provisional offline cash receipts. Reconnect on the same device and clear all pending sales before closing. The staff queue shows the latest 50 tickets. A pickup status change does not create a sale. SMS requests must be entered by staff.
 
 ## Operational limits
 
-Only administrators can save the shared operations register. It has a 480,000-byte application limit. Export and plan archival before reaching that limit. A logged recall does not prevent sales automatically. Staff must quarantine affected stock. Microsoft integrations are file-based and mobile payment verification is manual. Monitor Firebase quotas before expanding.
+Operations use a 480,000-byte limit per shop and month. Each save also stores a protected revision. Monitor reads and storage before expanding. Active holds block online sales and transfers of affected batches. Quarantine stock physically and inform offline tills immediately. Mobile money verification remains manual and Microsoft integrations use files.
 
 ## Accounting
 
-[Accounting walkthrough, posting rules and reconciliation checks](pilot/ACCOUNTING.md) · Administrator only. Demo figures are illustrative. EFRIS is export-only.
+[Accounting walkthrough, posting rules and reconciliation checks](pilot/ACCOUNTING.md) · Owner and Finance. Demo figures are illustrative. EFRIS stays in demo and export mode.
 
 ## Inventory and analytics
 Use the branch stock heatmap, sales columns, payment doughnut and product bars to explore performance. Open **Manage stock** for batch quantities, expiry dates, low-stock thresholds, receipts and completed transfers. Administrators can rehearse all operations in demo mode. Live stock begins empty. See the [inventory walkthrough](pilot/README.md#inventory-walkthrough) for setup and tests.
@@ -57,7 +67,7 @@ Use **Receipts & journal** to find receipts or export a balanced sales and cost 
 - Sales are recorded gross UGX. Average basket is gross divided by receipt count. Payment shares reflect amounts, rounded to whole percentages.
 - Date ranges include both endpoints in East Africa Time. Use the filter chips to remove individual selections. Queue counts include open tickets regardless of date.
 - Top products count units by product and package weight. The CSV summary follows the current branch and period. Daily close exports individual receipts with UTC timestamps.
-- Cash variance is counted cash excluding float less recorded cash sales. Open Accounting for supplier bills, expenses, settlements, VAT and financial reports.
+- Shift variance equals counted cash minus opening float and gross cash receipts, plus recorded petty cash payouts. Investigate deposit timing separately.
 
 ## Deployment and source
 

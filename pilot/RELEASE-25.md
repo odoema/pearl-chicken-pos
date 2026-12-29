@@ -1,5 +1,7 @@
 # Retail Intelligence release 25
 
+[Open Version 25](https://pearl-chicken-odoema.web.app/?pilot=25) · [Register](REGISTER.md) · [Operations](OPERATIONS.md) · [Accounting](ACCOUNTING.md) · [Test results](EMULATOR-RESULTS.md)
+
 ## Owner setup
 
 Use Manage staff with an individual Google sign-in for each person. No accounts are granted automatically. Existing cashier, manager, finance and owner permissions remain. The six additional roles use dedicated workspaces.

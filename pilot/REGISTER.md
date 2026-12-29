@@ -39,13 +39,23 @@ A till with an open shift comes back after a reload, even without internet, with
 | Cashier | Sell, pickups and shifts at one branch | See other branches, books or approvals |
 | Manager | Sell at any branch, stock, prices, deposits, voids, ask for refunds | Post to the ledger, approve refunds, verify deposits |
 | Finance | Books, close periods, approve refunds and reopening, verify deposits | Sell, move stock, change prices |
-| Owner | All of the above, assign staff | Approve or verify something they entered themselves |
+| Owner | Manage staff and all workspaces | Approve their own submission |
+| Supervisor | Request and receive shipments | Allocate or dispatch |
+| Dispatch | Allocate and dispatch shipments | Confirm delivery |
+| Quality and Rider | Read assigned branch shipments | Edit shipments |
+| Director | View the latest published network summary | Inspect private receipts |
+| Auditor | Inspect saved operations revisions | Edit history |
 
 Refunds, deposit verification and reopening a closed period need two different people. Security rules enforce this, not only the screens. A live refund is impossible until a second person has the finance or owner role. Stock write-offs and count differences also need two people; another manager, finance or the owner can approve them. Expenses, supplier payments, journals and opening entries above UGX 500,000 need a second finance person or the owner. The figure is in `bigOK` in firestore.rules and `bigEntry` in cloud.js. In DEMO, use View as on the dashboard to play each role.
 
 ## Public orders
 
-`takeOrders` in live/app.js is true: the shop prepares an SMS or call to the chosen branch and shows mobile money steps. Set it to false to turn the shop into a demonstration.
+1. In **Review pickup**, choose a preferred Uganda time. Save the basket on this device only if appropriate. Reloading a saved basket uses current prices. Use **Forget saved basket** on shared devices.
+2. Send the prepared SMS or use the WhatsApp link where offered. Keep the 32-character code private. Contact the shop to confirm stock, price and time.
+3. Staff select the correct branch, build the matching basket and choose **Pickup queue → Save basket as pickup**. Paste the code from the message. Leave it blank for an ordinary counter pickup.
+4. Use **Track pickup** and enter the code. The result shows branch, status and last update. If no acknowledgement appears, contact the branch before sending a second request.
+
+The customer message alone creates no database order. The cashier must acknowledge it online. The public Pages sandbox simulates checkout.
 
 ## Equipment
 
@@ -65,7 +75,7 @@ Managers can void an unpaid basket with a reason or cancel an uncollected pickup
 
 Open a shift online and keep the authenticated session running. When the browser reports offline, only provisional cash sales can be queued. The register checks the last available stock snapshot. A queued receipt has no guaranteed stock reservation. The device stores pending receipts locally. Never clear site storage or uninstall while receipts are pending. Reconnect on the same browser, account and branch. After a reload, sign in again and reopen that till. The queue retries on reconnect and while the till is active. Confirm there are zero pending sales. On conflict, download the pending records, preserve them and reconcile with an administrator. Never retake cash. Synced receipts post at server acceptance time. A locked original day blocks posting.
 
-Under Shift enter the physical cash count including float. Expected cash equals float plus gross shift cash receipts. Keep payouts, deposits and expenses separate. Review the difference before confirming. Previous closes displays the most recent 25 branch closes. Check non-cash totals separately.
+Count the physical cash including float. Expected cash equals float plus cash receipts minus recorded petty cash payouts. Review the difference before closing. Check deposits and non-cash settlements separately.
 
 ## Testing
 

@@ -41,19 +41,25 @@ Stop if any command fails. The 85 rules simulations require the Firebase Rules A
 
 ## Access model
 
-Google authentication uses memory-only sessions. A reload signs staff out. The admin opens **Switch to live → Open till → Manage branch** to assign or revoke a Google email and enter confirmed public merchant codes. Each assignment replaces the previous branch. Staff cannot change assignments. Sign out on shared devices.
+Google sign-in persists locally. A saved open till can resume for up to 16 hours, subject to authentication and access checks on reconnect. Sign out on shared devices. The owner assigns accounts through **Switch to live → Open till → Manage branch**. Each assignment replaces the previous one.
 
-- staff/{email} holds a branch name and a role (cashier, manager or finance; cashier if missing). Only administrators can list and manage assignments. A verified staff account can read its own assignment.
+See the [release guide](RELEASE-25.md) for all roles and [verification results](EMULATOR-RESULTS.md) for the tested scope.
+
+- `staff/{email}` stores one role and branch. Existing assignments without a role default to cashier. Manager, finance, director and auditor have network responsibilities. Cashier, supervisor, dispatch, quality and rider work at their assigned branch.
+- `briefings/current` stores the latest published summary. `shipments/{id}` stores branch handovers.
+- `retailIntelligence/{key}` stores operations by shop and month. Each save atomically creates a corresponding immutable `operationHistory/{key}_{revision}` snapshot. Reload old clients before saving.
 - approvals, deposits, prices and catalogue/current support two-person approvals and published prices. See [roles](REGISTER.md#roles-and-approvals). Only catalogue/current is public.
 - control/access is a read-permission check for administrator status. The document need not exist.
 - branches/{branch}/sales/{id} holds a receipt, items, method, staff UID and server timestamp. Staff can read and create only in their assigned branch.
-- branches/{branch}/orders/{id} holds a pickup. Staff can create and change only its status after creation.
+- `branches/{branch}/orders/{id}` contains the private pickup. For coded pickups, `pickupStatus/{code}` mirrors only branch, status and update time. A code allows a single lookup. Public listing and writes are denied.
 - merchants/{branch} exposes only merchant codes via individual reads. Leave codes blank until confirmed. Wallet links open the operator menu. Never collect PINs or infer settlement from a dial action.
-- managementDemo/{branch} stores one synthetic JSON snapshot per branch. Only the verified admin can read it. Browser writes are denied.
+- managementDemo/{branch} stores one synthetic JSON snapshot per branch. The owner, manager and finance roles can read it. Browser writes are denied.
 
 ## Verification and recovery
 
-Test an unassigned account, a branch staff account and the administrator before rollout. Check that staff cannot select another branch, that a demo sale disappears after sign-out and that real records are unchanged. Reconcile any uncertain sale against daily close before retrying. Use Firebase Hosting release history for rollback and redeploy the previous reviewed rules separately if needed. Removing demo access from rules hides snapshots without deleting any data.
+For an existing project, skip seeding. Back up first, verify the owner and compare live rules before publishing the matching rules and Hosting build. See [backup and recovery](OPERATIONS.md#recalls-storage-and-backups). Keep the placeholder in the repository for emulator tests.
+
+Verify that a cashier cannot switch branches, a director cannot read individual receipts and an auditor cannot change saved revisions. Check that unassigned accounts are denied. Reconcile queued payments before handing over a device.
 
 The public demo uses a separate code path at the repository root. Never put service credentials in either build. For production, enforce totals server-side, add audited corrections, monitor quotas and define retention and recovery procedures.
 
@@ -70,7 +76,7 @@ The administrator dashboard starts in demo mode. The rolling seven-day receipts 
 
 - Run `node inventory-test.mjs` from the pilot folder. The module tests earliest-expiry allocation, insufficient and expired stock, transfer conservation and demo coverage. Run `node rules-test.cjs` against a configured project for 85 authorization cases.
 - `inventory/{branch}` holds batch metadata, counts, reorder thresholds and the latest 60 management movements. `inventoryEvents/{id}` records administrator movements. Staff read their assigned branch and can reduce quantities only with a linked sale. Administrator operations are trusted. Before high-volume rollout, load-test branch document contention and size and move validation of prices, dates and batch allocations to trusted server code.
-- Alerts are in-app. Staff must reconnect before recording sales. Check daily close before retrying a payment if the network fails. No background emails or push notifications are sent.
+- Alerts appear in the app. Offline cash receipts are provisional. Reconnect and check daily close before retrying a payment.
 
 
 ## Interactive analysis and documents

@@ -1,6 +1,22 @@
 # Pearl Chicken • Firestore emulator results
 
-All 18 branches passed in one fresh in-memory demo-pearl-tests database. The runner uses the Firebase JS SDK, simulated Google identity claims, the repository rules and the sale, stock and period check handlers from cloud.js. It does not load Hosting configuration. A separate script drives pickup and finance writes with test fixtures.
+## Version 25 verification
+
+| Check | Recorded result |
+| --- | --- |
+| Emulator with simulated identities | All 18 branches passed, including shipment handovers, pickup status privacy and 642 expected access denials |
+| Recovery | 493 simulated records restored into an isolated database |
+| Browser layout | 588 screen cases and 77 operations viewport checks passed |
+| Accounting pagination | 21,618 simulated receipts plus 18 arrivals at the timestamp boundary. Refresh read 36 records in the test double. |
+| Release verification | All 10 hosted files and deployed rules matched the release. All 18 pre-existing demo documents matched the backup. |
+
+The live mobile walkthrough checked branch selection and prepared request links without sending messages. Identity tests used the emulator. Payment providers, physical hardware and production throughput remain outside this test scope.
+
+Run `node paging-test.mjs` for the synthetic paging check. For the register integration suite set `PEARL_UI` to the installed jsdom package directory before running the emulator. Use the browser commands in [the operations guide](OPERATIONS.md#regression-checks).
+
+## Earlier baseline
+
+The following counts and captured output describe an earlier build. The original run used an isolated database with simulated Google identities.
 
 Every branch received stock, processed a pickup through collection, recorded a paid sale, checked cost and VAT, triggered low and expiring stock, recorded an expense and transferred a unit to the next branch. Checks included staff isolation, duplicate bills and receipts, receipt immutability and rejection of postings after closing. The ledger checkpoint reconciled 73 events and UGX 504,000 of inventory before the extra payment and concurrency cases.
 
