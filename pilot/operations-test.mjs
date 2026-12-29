@@ -78,6 +78,11 @@ await tab(9);await click('Book chicks or feed');await submit({client:'F001',qty:
 await tab(10);await click('Map finance codes')
 await p.locator('#opsForm input').evaluateAll(els=>els.forEach((e,i)=>e.value='AC'+i))
 await submit()
+for(const label of ['ready','already checked']){
+ await click('Run local journal check')
+ assert.match(await p.locator('#modal').innerText(),new RegExp('[1-9][0-9]* '+label))
+ await p.evaluate(()=>document.getElementById('modal').close())
+}
 for(const name of ['Power BI sales','Power BI stock','BC journal staging','Operations history']){
  const [file]=await Promise.all([p.waitForEvent('download'),click(name)])
  const csv=fs.readFileSync(await file.path(),'utf8')

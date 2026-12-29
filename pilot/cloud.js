@@ -1,6 +1,6 @@
 import {initializeApp} from 'firebase/app'
 import {initializeAuth,GoogleAuthProvider,signInWithPopup,signOut,browserPopupRedirectResolver,browserLocalPersistence} from 'firebase/auth'
-import {getFirestore,doc,collection,getDoc,getDocs,query,where,orderBy,limit,serverTimestamp,setDoc,deleteDoc,updateDoc} from 'firebase/firestore/lite'
+import {getFirestore,doc,collection,getDoc,getDocs,query,where,orderBy,limit,startAfter,writeBatch,serverTimestamp,setDoc,deleteDoc,updateDoc} from 'firebase/firestore/lite'
 let auth,db,admin=false,role='',ownRole=''
 const ready=fetch('/__/firebase/init.json').then(r=>r.json()).then(config=>{
  try{localStorage.pearlConfig=JSON.stringify(config)}catch{}
@@ -35,12 +35,78 @@ $('mode').onclick=run(async()=>{
  const {user}=await signInWithPopup(auth,provider)
  try{await enter(user)}catch(e){leave();throw e}
 })
+const extraRoles=['director','auditor','supervisor','dispatch','quality','rider']
+async function taskBoard(b=shop){
+ const user=auth.currentUser,acting=role,office=admin&&can('stock')
+ const valid=()=>pos&&!sample&&user===auth.currentUser&&role===acting
+ if(!valid()||(!office&&!extraRoles.includes(acting)))return
+ const audit=acting==='auditor',brief=acting==='director'
+ const results=brief?await getDoc(ref('briefings','current')):await getDocs(audit?query(collection(db,'operationHistory'),orderBy('record.updated','desc'),limit(100)):query(collection(db,'shipments'),where('b','==',b)))
+ if(!valid())return
+ modal.close();branch.disabled=true;document.querySelector('main').hidden=true;board.hidden=false
+ board.innerHTML='<section id=ops><h1>'+safe(brief?'Network overview':audit?'Operations history':'Shipments · '+b)+'</h1><div class="row tools" id=tools></div><div class=bookPaper id=jobs style="overflow-wrap:anywhere"></div></section>'
+ const add=(el,label,fn)=>{const x=document.createElement('button');x.textContent=label;x.onclick=run(async()=>{if(!valid())return;x.disabled=true;try{await fn()}finally{x.disabled=false}});el.append(x)}
+ const line=text=>{const r=document.createElement('article');r.textContent=text;$('jobs').append(r);return r}
+ add($('tools'),'Refresh',()=>taskBoard(b))
+ if(office){
+  add($('tools'),'Sales dashboard',()=>dashboard(true))
+  const select=document.createElement('select')
+  for(const name of keys)select.add(new Option(name,name,false,name===b))
+  select.onchange=run(()=>taskBoard(select.value));$('tools').append(select)
+ }
+ if(brief){
+  const summary=results.data()
+  if(!summary)return line('No overview published yet.')
+  line(summary.from+' – '+summary.to+' · Published '+summary.updated.toDate().toLocaleString('en-GB',{timeZone:'Africa/Kampala'})+' EAT · Read only')
+  const max=Math.max(1,...summary.rows.map(x=>x.sales))
+  line('Total sales · '+money(summary.rows.reduce((n,x)=>n+x.sales,0)))
+  for(const x of summary.rows){
+   const row=line(x.b+' · '+money(x.sales)+' · '+x.count+' receipts · '+x.low+' low stock lines · '+x.soon+' packs due soon')
+   const bar=document.createElement('meter');bar.max=max;bar.value=x.sales;bar.style.cssText='display:block;width:100%;height:24px';row.append(bar)
+  }
+  return
+ }
+ if(audit){
+  line('Latest 100 saved revisions · Read only')
+  for(const d of results.docs){const {key,record:r}=d.data();const row=line(key+' · revision '+r.rev+' · '+r.updated.toDate().toISOString()+' · '+r.actor)
+   add(row,'Inspect snapshot',()=>show('Saved revision','<pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+safe(JSON.stringify(JSON.parse(r.payload),null,2))+'</pre>'))}
+  return
+ }
+ const change=async(d,state,patch)=>{
+  if(!valid())return
+  const fields={...patch,state,updated:serverTimestamp(),actor:user.uid,rev:(d?.data().rev||0)+1}
+  if(d)await updateDoc(d.ref,fields)
+  else await setDoc(doc(collection(db,'shipments')),{...fields,b})
+  if(valid())await taskBoard(b)
+ }
+ const ask=(label,max,min=1)=>{const v=prompt(label);if(!v?.trim())return null;const n=Number(v);if(!Number.isSafeInteger(n)||n<min||n>max)warn('Enter '+min+' to '+max);return n}
+ if(office||acting==='supervisor')add($('tools'),'Request stock',()=>{
+  const sku=ask(products.map((_,i)=>(i+1)+' '+skuName(i)).join('\n'),products.length)
+  if(sku){const requested=ask('Packs requested',99999);if(requested)return change(null,'Requested',{sku:sku-1,requested})}
+ })
+ line('Shipment confirmations record delivery evidence. Post stock separately after checking the delivery.')
+ for(const d of results.docs.sort((a,b)=>b.data().updated.toMillis()-a.data().updated.toMillis())){
+  const r=d.data(),row=line([skuName(r.sku),r.state,r.requested+' requested',r.qty&&r.qty+' allocated',r.lot,r.note,r.accepted!=null?r.accepted+' accepted':'',r.proof,r.updated.toDate().toISOString()].filter(Boolean).join(' · '))
+  if(office||acting==='dispatch'){
+   if(r.state==='Requested')add(row,'Allocate',()=>{const qty=ask('Packs allocated',r.requested);if(qty)return change(d,'Allocated',{qty})})
+   if(r.state==='Allocated')add(row,'Dispatch',()=>{const lot=prompt('Batch code')?.trim(),note=prompt('Dispatch note')?.trim();if(lot&&note)return change(d,'Dispatched',{lot,note})})
+  }
+  if((office||acting==='supervisor')&&r.state==='Dispatched')add(row,'Receive',()=>{const accepted=ask('Packs accepted',r.qty,0),proof=prompt('Delivery evidence')?.trim();if(proof&&accepted!==null)return change(d,'Received',{accepted,proof})})
+ }
+}
+async function shareBrief(){
+ if(!pos||!admin||sample||!source||!stocks)return
+ const {from,to}=state
+ const rows=keys.map(b=>({b,sales:sumRows(source[b].sales),count:source[b].sales.length,low:stocks[b].filter(x=>x.low).length,soon:roll(stocks[b],'soon')})).sort((a,b)=>b.sales-a.sales)
+ if(confirm('Publish all branches for '+from+' to '+to+' to read-only directors? Includes every tender and product.')){await setDoc(ref('briefings','current'),{from,to,rows,updated:serverTimestamp()});alert('Overview published.')}
+}
 async function enter(user,back){
   try{await getDoc(ref('control','access'));admin=true;role='owner'}
   catch(e){if(e.code!=='permission-denied')throw e;admin=false}
   const staff=admin?null:(await getDoc(ref('staff',user.email))).data()
   if(staff){role=staff.role||'cashier';admin=['manager','finance'].includes(role)}
   ownRole=role
+  if(extraRoles.includes(role)){pos=true;shop=staff.branch;branch.value=shop;branch.disabled=true;$('mode').textContent='Sign out';return taskBoard(shop)}
   if(!admin){
    const b=staff?.branch
    if(b&&!Object.hasOwn(shops,b)){
@@ -91,12 +157,12 @@ window.isManager=()=>admin
 window.manage=run(async()=>{
  if(!can('staff')||sample)return;const staff=await getDocs(collection(db,'staff'))
  const codes=(await getDoc(ref('merchants',shop))).data()||{}
- show('Staff · '+shop,'<p>Owner · '+safe(auth.currentUser.email)+'</p><label>Staff Google email<input id=email type=email placeholder="staff@example.com"></label><label>Role<select id=staffRole><option value=cashier>Cashier · sells at '+shop+' only</option><option value=manager>Manager · stock, prices, deposits, refund requests</option><option value=finance>Finance · books, approvals, no selling</option></select></label><button class="full dark" id=add>Save staff member</button><small>This replaces any previous role and branch. Refunds, deposits and reopening a period always need two different people.</small>'+staff.docs.map(d=>'<p>'+safe(d.id)+' · '+safe(d.data().role||'cashier')+' · '+safe(['manager','finance'].includes(d.data().role)?'all branches':d.data().branch)+' <button class=revoke>Revoke</button></p>').join('')+'<hr><h3>Merchant codes</h3><small>Only enter codes verified by management. Blank disables payment.</small><label>MTN MoMo<input id=mtn inputmode=numeric></label><label>Airtel Money<input id=airtel inputmode=numeric></label><button class="full dark" id=codes>Save codes for '+shop+'</button>')
+ show('Staff · '+shop,'<p>Owner · '+safe(auth.currentUser.email)+'</p><label>Staff Google email<input id=email type=email placeholder="staff@example.com"></label><label>Role<select id=staffRole><option value=cashier>Cashier · sells at '+shop+' only</option><option value=manager>Manager · stock, prices, deposits, refund requests</option><option value=finance>Finance · books, approvals, no selling</option>'+extraRoles.map(r=>'<option value="'+r+'">'+r+' · '+(['director','auditor'].includes(r)?'network read only':shop+' shipments'+(['quality','rider'].includes(r)?' read only':''))+'</option>').join('')+'</select></label><button class="full dark" id=add>Save staff member</button><small>This replaces any previous role and branch. Refunds, deposits and reopening a period always need two different people.</small>'+staff.docs.map(d=>'<p>'+safe(d.id)+' · '+safe(d.data().role||'cashier')+' · '+safe(['manager','finance'].includes(d.data().role)?'all branches':d.data().branch)+' <button class=revoke>Revoke</button></p>').join('')+'<hr><h3>Merchant codes</h3><small>Only enter codes verified by management. Blank disables payment.</small><label>MTN MoMo<input id=mtn inputmode=numeric></label><label>Airtel Money<input id=airtel inputmode=numeric></label><button class="full dark" id=codes>Save codes for '+shop+'</button>')
  $('add').onclick=run(async()=>{
  const email=$('email').value.trim().toLowerCase()
  if(!email||!$('email').checkValidity()||email.includes('/')||email===auth.currentUser.email)return alert('Enter a valid staff Google email.')
  const duty=$('staffRole').value
- if(confirm('Give '+email+' the '+duty+' role'+(duty==='cashier'?' at '+shop:' for all branches')+'?')){await setDoc(ref('staff',email),{branch:shop,role:duty});manage()}
+ if(confirm('Give '+email+' the '+duty+' role'+(!['owner','manager','finance','director','auditor'].includes(duty)?' at '+shop:' for all branches')+'?')){await setDoc(ref('staff',email),{branch:shop,role:duty});manage()}
  })
  modal.querySelectorAll('.revoke').forEach((el,i)=>el.onclick=run(async()=>{if(confirm('Revoke '+staff.docs[i].id+'?')){await deleteDoc(staff.docs[i].ref);manage()}}))
  $('mtn').value=codes.mtn||'';$('airtel').value=codes.airtel||''
@@ -131,17 +197,35 @@ window.report=run(async(all=false)=>{
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download=(sample?'DEMO-':'Pearl-')+day+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
  }
 })
+window.trackPickup=run(async()=>{
+ const code=prompt('Private pickup code from your message')?.trim().toLowerCase()
+ if(!code)return
+ if(!/^[a-f0-9]{32}$/.test(code))return alert('Check the 32-character code.')
+ await ready
+ const r=(await getDoc(ref('pickupStatus',code))).data()
+ alert(r?r.b+' · '+r.status+' · '+r.updated.toDate().toLocaleString('en-GB',{timeZone:'Africa/Kampala'})+' EAT':'No acknowledgement yet. Confirm with the branch.')
+})
+async function savePickup(d,data,create=false){
+ if(!/^[a-f0-9]{32}$/.test(d.id))return create?setDoc(d,data):updateDoc(d,data)
+ const batch=writeBatch(db)
+ if(create)batch.set(d,data);else batch.update(d,data)
+ batch.set(ref('pickupStatus',d.id),{b:d.parent.parent.id,status:data.status,updated:serverTimestamp()})
+ await batch.commit()
+}
 window.queueView=run(async()=>{
  const docs=sample?sample[shop].orders.map(r=>({data:()=>r,id:r.id,ref:r})):(await getDocs(query(coll('orders'),orderBy('created','desc'),limit(50)))).docs
  if(!pos)return
  show((sample?'DEMO · ':'')+shop+' pickups','<small>Latest 50 staff-entered pickups · Refresh to sync</small><button class=full onclick="queueView()">Refresh</button>'+(cart&&total?'<button class="full dark" id=hold>Save basket as pickup · '+money(total)+'</button>':'')+docs.map((d,n)=>{let r=d.data();return '<hr><b>'+safe(d.id.slice(0,8))+' · '+money(r.total)+'</b><p>'+r.items.map(safe).join('<br>')+'</p><select class=status>'+['Received','Preparing','Ready',...(r.status==='Collected'?['Collected']:[]),'Cancelled'].map(s=>'<option '+(r.status===s?'selected':'')+' '+(s==='Received'?'disabled':'')+'>'+s+'</option>').join('')+'</select>'+(['Collected','Cancelled'].includes(r.status)?(r.sale?'<small>Paid · receipt '+safe(r.sale)+'</small>':''):can('sell')?'<button class="full dark handover" data-n="'+n+'">Take payment & hand over</button>':'')}).join(''))
  modal.querySelectorAll('.handover').forEach(b=>b.onclick=run(async()=>startHandover(docs[+b.dataset.n])))
- if($('hold'))$('hold').onclick=run(async()=>{const d=doc(coll('orders'));$('hold').disabled=true;if(sample)sample[shop].orders.unshift({id:d.id.slice(0,6),items:lines(cart),total,rev:priceRev,status:"Received"});else await setDoc(d,{uid:auth.currentUser.uid,items:lines(cart),total,rev:priceRev,status:'Received',created:serverTimestamp()});cart=carts[1]={};render();queueView()})
+ if($('hold'))$('hold').onclick=run(async()=>{const token=sample?'':prompt('Customer pickup code, or leave blank for a counter pickup','')?.trim().toLowerCase()
+ if(token==null)return
+ if(token&&!/^[a-f0-9]{32}$/.test(token))return alert('Check the pickup code.')
+ const d=token?doc(coll('orders'),token):doc(coll('orders'));$('hold').disabled=true;if(sample)sample[shop].orders.unshift({id:d.id.slice(0,6),items:lines(cart),total,rev:priceRev,status:"Received"});else await savePickup(d,{uid:auth.currentUser.uid,items:lines(cart),total,rev:priceRev,status:'Received',created:serverTimestamp()},true);cart=carts[1]={};render();queueView()})
  modal.querySelectorAll('.status').forEach((el,i)=>{
  el.disabled=['Collected','Cancelled'].includes(docs[i].data().status);const a=document.createElement('button');a.textContent='Print pickup ticket';a.className='full';el.after(a)
  a.onclick=()=>{const r=docs[i].data();show(workspace()+' · Pickup ticket','<h3>'+safe(shop)+'</h3><p>'+safe(docs[i].id)+' · '+safe(r.status)+'</p>'+r.items.map(safe).join('<br>')+'<h3>'+money(r.total)+'</h3><p>Pickup request only · Payment unverified</p><button class=full onclick="print()">Print / Save PDF</button>')}
  })
- modal.querySelectorAll('.status').forEach((el,i)=>el.onchange=run(async()=>{if(el.value==='Cancelled'){if(!can('void')){alert('Manager approval required.');return queueView()}const reason=prompt('Manager cancellation reason');if(!reason||reason.trim().length<5)return queueView();const update={status:el.value,reason:reason.trim(),approvedBy:actor(),cancelled:serverTimestamp()};if(sample)Object.assign(docs[i].ref,update);else await updateDoc(docs[i].ref,update)}else if(sample)docs[i].ref.status=el.value;else await updateDoc(docs[i].ref,{status:el.value});queueView()}))
+ modal.querySelectorAll('.status').forEach((el,i)=>el.onchange=run(async()=>{if(el.value==='Cancelled'){if(!can('void')){alert('Manager approval required.');return queueView()}const reason=prompt('Manager cancellation reason');if(!reason||reason.trim().length<5)return queueView();const update={status:el.value,reason:reason.trim(),approvedBy:actor(),cancelled:serverTimestamp()};if(sample)Object.assign(docs[i].ref,update);else await savePickup(docs[i].ref,update)}else if(sample)docs[i].ref.status=el.value;else await savePickup(docs[i].ref,{status:el.value});queueView()}))
 })
 $('mode').disabled=false
 
@@ -291,6 +375,7 @@ window.saveSale=async (r,selected=cart)=>{
   tx.set(stock,{...next,updated:serverTimestamp()})
   tx.set(ref('branches',b,'sales',r.id),{...r,uid:auth.currentUser.uid,paidAt:serverTimestamp()})
   if(order)tx.update(order,{status:'Collected',sale:r.id})
+  if(order&&/^[a-f0-9]{32}$/.test(r.order))tx.set(ref('pickupStatus',r.order),{b,status:'Collected',updated:serverTimestamp()})
  }).catch(async e=>{if(e.prices)await loadPrices();throw e})
  r.alerts=notices
 }
@@ -574,7 +659,11 @@ async function openOperations(){
    for(const k of dirty)if(((await tx.get(target(k))).data()?.rev||0)!==(revs[k]||0))throw Error('Someone else changed this shop’s records. Return to Sales and reopen Operations before retrying.')
    if(!valid())throw Error('Reopen Operations.')
    if(site)tx.set(ref('retailSites',site.name),{enabled:site.enabled})
-   for(const k of dirty)tx.set(target(k),{rev:(revs[k]||0)+1,payload:parts[k],actor:session.uid,updated:serverTimestamp()})
+   for(const k of dirty){
+    const record={rev:(revs[k]||0)+1,payload:parts[k],actor:session.uid,updated:serverTimestamp()}
+    tx.set(target(k),record)
+    tx.set(ref('operationHistory',k+'_'+record.rev),{key:k,record})
+   }
   })
   for(const k of dirty){revs[k]=(revs[k]||0)+1;saved[k]=parts[k]}
   if(site)enableSite(site.name,site.enabled)
@@ -634,6 +723,11 @@ function paint(){
  ${area('Branch ranking','All branches · Other filters applied',rank.map(([b,n],i)=>'<button data-branch="'+b+'" class="ranking '+([f.branch,f.other].includes(b)?'chosen':'')+'"><div class=row>'+(i+1)+'. '+b+'<b class=push>'+money(n)+'</b></div><div class=meter><i style="width:'+100*n/Math.max(1,rank[0][1])+'%"></i></div></button>').join(''))}</div>`
  const choose=b=>{f.branch=f.branch===b&&!f.other?'':b;f.other='';paint()}
  $('opsLaunch').onclick=run(openOperations)
+ if(!sample){
+  $('opsLaunch').insertAdjacentHTML('afterend','<button id=brief>Publish director overview</button>'+(can('stock')?'<button id=shipment>Shipment desk</button>':''))
+  $('brief').onclick=run(shareBrief)
+  if($('shipment'))$('shipment').onclick=run(()=>taskBoard(f.branch||shop))
+ }
  if($('persona')){$('persona').value=role;$('persona').onchange=e=>{role=e.target.value;paint()}}
  if($('priceList'))$('priceList').onclick=()=>priceDesk()
  $('approvals').onclick=()=>approvalDesk()
@@ -677,6 +771,23 @@ function documents(rows){
 }
 
 import {coa,plus,vat,wallets,saleCost,post,statements,demoBooks,movement,saleEvent,stockValue,salesUntil,summaryEvents,standing,dailyJournal} from './accounts.mjs'
+// Receipts are immutable. Re-read the timestamp boundary for simultaneous commits.
+const receiptPages=new WeakMap()
+async function fetchReceipts(b,base){
+ const user=auth.currentUser
+ if(!receiptPages.has(user))receiptPages.set(user,new Map())
+ const byBranch=receiptPages.get(user),cacheKey=b+"|"+(base?.after||""),previous=byBranch.get(cacheKey)
+ const rows=new Map(previous?.rows),sales=collection(db,'branches',b,'sales')
+ let last=previous?.last||(base?new Date(nextDate(base.after)+'T00:00:00+03:00'):null),cursor=null
+ do{
+  const bound=cursor?[startAfter(cursor)]:last?[where('paidAt','>=',last)]:[]
+  const page=await getDocs(query(sales,...bound,orderBy('paidAt'),limit(400)))
+  for(const d of page.docs){rows.set(d.id,d);last=d.data().paidAt}
+  cursor=page.size===400?page.docs.at(-1):null
+ }while(cursor)
+ if(auth.currentUser===user&&byBranch.get(cacheKey)===previous)byBranch.set(cacheKey,{rows,last})
+ return {docs:[...rows.values()]}
+}
 let simEvents=[],books=[],bookInv={},bookUI={},bookChecks=[],bookVersion=0
 const fmt=n=>n<0?'('+(-n).toLocaleString('en-US')+')':(n||0).toLocaleString('en-US')
 const accounts=Object.keys(coa).map(Number)
@@ -712,8 +823,8 @@ async function loadBooks(){
   // Start from the latest closed total before the chosen dates, then read only newer receipts.
   let base=null
   for(const h of standing(history).reverse())if(h.after<bookUI.from){const t=(await getDoc(ref('balances',h.id))).data();if(t){base=t;break}}
-  const since=base?[where('paidAt','>=',new Date(nextDate(base.after)+'T00:00:00+03:00'))]:[]
-  const [entries,moves,codes,...receipts]=await Promise.all([getDocs(collection(db,'finance')),getDocs(collection(db,'inventoryEvents')),getDoc(ref('settings','businessCentral')),...keys.map(b=>getDocs(query(collection(db,'branches',b,'sales'),...since)))])
+
+  const [entries,moves,codes,...receipts]=await Promise.all([getDocs(collection(db,'finance')),getDocs(collection(db,'inventoryEvents')),getDoc(ref('settings','businessCentral')),...keys.map(b=>fetchReceipts(b,base))])
   const paid=await Promise.all(keys.map(b=>getDocs(collection(db,'branches',b,'payouts'))))
   if(token!==bookVersion)return
   bcMap=codes.data()?.map||{};booksFrom=base?.after||''

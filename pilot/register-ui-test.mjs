@@ -17,7 +17,7 @@ export async function exercise({a,names,read,stock,src,app,receiveLot,port,proje
  w.localStorage.shop=b
  w.sdk=sdk;w.testDb=a.db
  const cloud=src.replace(/import .* from 'firebase\/app'/,'').replace(/import .* from 'firebase\/auth'/,'').replace(/import (.*) from 'firebase\/firestore\/lite'/g,'const $1=window.sdk').replace(/let auth,db,admin=false[\s\S]*?const ref=/,"let auth={currentUser:{uid:'owner'}},db=window.testDb,admin=true,role='owner',ownRole='owner';const ready=Promise.resolve();const ref=")
- const js=buildSync({stdin:{contents:cloud,resolveDir:process.cwd()},bundle:true,write:false,minify:true}).outputFiles[0].text
+ const js=buildSync({stdin:{contents:cloud+";window.testDesk=async(r,b)=>{role=r;admin=false;await taskBoard(b)};window.testPage=fetchReceipts", resolveDir:process.cwd()},bundle:true,write:false,minify:true}).outputFiles[0].text
  new Function('window','with(window){(function(){'+app+';\n'+js+'\npos=true;cart=carts[1];render()}).call(window)}')(w)
  const press=async id=>{await $(id).onclick();assert.deepEqual(alerts,[],id+' · '+alerts.join(', '))}
  await press('desk');$('drawerCash').value='20000';await press('toggleTill')
@@ -66,6 +66,20 @@ export async function exercise({a,names,read,stock,src,app,receiveLot,port,proje
  await w.dashboard();await press('opsLaunch')
  $('ops').querySelector('[data-op=t1]').click()
  assert.match($('ops').textContent,/2,345,000/)
+ await w.dashboard(true)
+ await $('brief').onclick()
+ assert.equal(alerts.pop(),'Overview published.')
+ assert.equal((await read(a.ref('briefings','current'))).rows.length,18)
+ await press('shipment')
+ assert.match($('board').textContent,/Shipment confirmations/)
+ for(const r of ['supervisor','dispatch','rider','quality','director','auditor']){
+  await w.testDesk(r,b)
+  assert.match($('board').textContent,r==='director'?/Total sales/:r==='auditor'?/Inspect snapshot/:/17 accepted/)
+ }
+ const first=await w.testPage(b,null),second=await w.testPage(b,null)
+ assert.ok(first.docs.length>0)
+ assert.equal(first.docs.length,second.docs.length)
+ console.log('PASS UI briefing, six workspaces and repeat accounting refresh')
  console.log('PASS UI operation persisted across reopening')
  console.log('PASS UI mobile reference verification and two stamps')
  console.log('PASS UI open, scan, offline cash, reconnect twice, online receipt, refund, shift close')
