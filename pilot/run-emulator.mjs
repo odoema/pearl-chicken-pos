@@ -14,7 +14,7 @@ try{
  await import(process.env.SUITE||'./emulator-test.mjs')
  if(!process.env.SUITE){
   const {execFileSync}=await import('node:child_process'),{mkdtempSync,readdirSync,rmSync}=await import('node:fs')
-  const dir=mkdtempSync('/tmp/pearl-backup-'),go=(p,...a)=>execFileSync('node',['backup.mjs',...a],{env:{...process.env,HOME:dir,PROJECT:p,FIRESTORE_EMULATOR_HOST:'127.0.0.1:8093'}}).toString()
+  const dir=mkdtempSync('./pearl-backup-'),go=(p,...a)=>execFileSync('node',['backup.mjs',...a],{env:{...process.env,HOME:dir,USERPROFILE:dir,PROJECT:p,FIRESTORE_EMULATOR_HOST:'127.0.0.1:8093'}}).toString()
   const first=go('demo-pearl-tests','save'),file=dir+'/'+readdirSync(dir)[0]
   go('','restore',file,'demo-pearl-restored');rmSync(file)
   const tail=t=>t.slice(t.indexOf('{'))

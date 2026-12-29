@@ -41,3 +41,4 @@ const user=()=>localStorage.fakeSigned?{uid:'u-'+localStorage.fakeUser,email:loc
 export const initializeAuth=()=>{auth.currentUser=user();return auth}
 export async function signInWithPopup(){net();localStorage.fakeSigned='1';auth.currentUser=user();return {user:auth.currentUser}}
 export async function signOut(){delete localStorage.fakeSigned;auth.currentUser=null}
+export const startAfter=d=>({after:d}),writeBatch=()=>{throw Error("Use emulator for batch tests")}

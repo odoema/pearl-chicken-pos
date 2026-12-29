@@ -12,6 +12,19 @@ try{
   await page.goto('https://shop.test/')
   assert.equal(await page.locator('#filters button').count(),5)
   await page.locator('#grid article').first().click()
+  if(root==='live/'){
+   assert.doesNotMatch(await page.locator('body').innerText(),/[ÂÃâ�]/)
+   await page.locator('#checkout').click()
+   await page.selectOption('#slot',{index:1})
+   for(const link of ['sms','wa'])assert.match(decodeURIComponent(await page.locator('#'+link).getAttribute('href')),/Preferred pickup: .* EAT/)
+   await page.click('#saveBasket')
+   await page.evaluate(()=>document.querySelector('dialog').close())
+   await page.reload()
+   await page.click('#reorder')
+   assert.match(await page.locator('#items').innerText(),/Griller Plate/)
+   await page.click('#forget')
+   assert.equal(await page.locator('#reorder').count(),0)
+  }
   for(const enlarged of [false,true]){
    if(enlarged)await page.evaluate(()=>{
     const sizes=[...document.querySelectorAll('*')].map(el=>[el,parseFloat(getComputedStyle(el).fontSize)])

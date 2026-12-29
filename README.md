@@ -2,7 +2,9 @@
 
 Biyinzika Retail Intelligence is an independent management pilot for Pearl Chicken. The public shop and branch tills retain the Pearl Chicken brand. The management dashboard starts with 18 simulated locations and 19 product variants. Those locations are a demonstration scope, not a verified count of active outlets.
 
-[Open the Firebase pilot](https://pearl-chicken-odoema.web.app/?pilot=19) · [Public ordering sandbox](https://odoema.github.io/pearl-chicken-pos/) · [Operations guide](pilot/OPERATIONS.md) · [Register guide](pilot/REGISTER.md)
+[Open the Firebase pilot](https://pearl-chicken-odoema.web.app/?pilot=25) · [Public ordering sandbox](https://odoema.github.io/pearl-chicken-pos/) · [Operations guide](pilot/OPERATIONS.md) · [Register guide](pilot/REGISTER.md)
+
+[Release 25 guide, role assignments and validation](pilot/RELEASE-25.md)
 
 ## Management demonstration
 

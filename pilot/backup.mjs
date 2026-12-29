@@ -22,8 +22,8 @@ async function collections(parent){
  return ids
 }
 const enc=p=>p.split('/').map(encodeURIComponent).join('/').replaceAll('%28default%29','(default)')
-// Shops hold their own records. The checking notes under each receipt are skipped: the receipt already has the figures.
-const NESTED=new Set(['branches'])
+// Shops hold their own records. Include each sale's proof records in recovery tests.
+const NESTED=new Set(['branches','sales'])
 async function walk(parent,out){
  for(const id of await collections(enc(parent))){
   let page=''
@@ -50,7 +50,7 @@ if(mode==='save'){
  console.log(b.project,b.taken,b.docs.length,'records');console.log(count(b.docs))
  if(mode==='restore'){
   if((await collections(root)).length)throw Error(project+' already has data. Restore only into an empty project.')
-  for(let i=0;i<b.docs.length;i+=200)await call(root+':commit',{writes:b.docs.slice(i,i+200).map(d=>({update:{name:root+'/'+d.path,fields:d.fields}}))})
+  for(let i=0;i<b.docs.length;i+=200)await call(root+':commit',{writes:b.docs.slice(i,i+200).map(d=>({update:{name:root+'/'+d.path,fields:d.fields},currentDocument:{exists:false}}))})
   console.log('RESTORED into',project)
  }
 }

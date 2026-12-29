@@ -12,7 +12,7 @@ service cloud.firestore {
   function finance() { return admin() || (verified() && duty()=='finance'); }
   function office() { return admin() || (verified() && duty() in ['manager','finance']); }
   function assigned(b) {
-   return shopOK(b) && (admin() || (verified() && (me().branch == b || duty() in ['manager','finance'])));
+   return shopOK(b) && (admin() || (verified() && ((duty()=='cashier' && me().branch == b) || duty() in ['manager','finance'])));
   }
   // Finance reviews money, so it never takes money at a till.
   function seller(b) {
@@ -28,11 +28,36 @@ service cloud.firestore {
    return !exists(path) || get(path).data.enabled;
   }
   // One document per shop and month, so no log fills up. "operations" is the older shared log.
+  match /operationHistory/{version} {
+   allow read: if office() || (verified() && duty()=='auditor');
+   allow create: if office() && request.resource.data.key is string
+     && version==request.resource.data.key+'_'+string(request.resource.data.record.rev)
+     && request.resource.data.record.updated==request.time
+     && request.resource.data.record==getAfter(/databases/$(database)/documents/retailIntelligence/$(request.resource.data.key)).data;
+  }
+  match /briefings/current {
+   allow get: if office() || (verified() && duty()=='director');
+   allow create,update: if office() && request.resource.data.updated==request.time && request.resource.data.rows is list;
+  }
+  function taskAccess(b,roles){return manager() || (verified() && duty() in roles && me().branch==b);}
+  match /shipments/{id}{
+   function valid(d){return d.actor==request.auth.uid && d.updated==request.time && d.rev is int;}
+   function next(d,r){
+    return valid(d) && d.rev==r.rev+1 && (
+     (taskAccess(r.b,['dispatch']) && r.state=='Requested' && d.state=='Allocated' && d.qty is int && d.qty>0 && d.qty<=r.requested && d.diff(r).affectedKeys().hasOnly(['qty','state','actor','updated','rev'])) ||
+     (taskAccess(r.b,['dispatch']) && r.state=='Allocated' && d.state=='Dispatched' && d.lot is string && d.lot.size()>0 && d.note is string && d.note.size()>0 && d.diff(r).affectedKeys().hasOnly(['lot','note','state','actor','updated','rev'])) ||
+     (taskAccess(r.b,['supervisor']) && r.state=='Dispatched' && d.state=='Received' && d.accepted is int && d.accepted>=0 && d.accepted<=r.qty && d.proof is string && d.proof.size()>0 && d.diff(r).affectedKeys().hasOnly(['accepted','proof','state','actor','updated','rev'])));
+   }
+   allow read: if taskAccess(resource.data.b,['supervisor','dispatch','quality','rider']);
+   allow create: if taskAccess(request.resource.data.b,['supervisor']) && valid(request.resource.data) && request.resource.data.rev==1 && request.resource.data.state=='Requested' && request.resource.data.requested is int && request.resource.data.requested>0 && request.resource.data.sku is int && request.resource.data.sku>=0 && request.resource.data.sku<23 && request.resource.data.keys().hasOnly(['b','state','requested','sku','rev','updated','actor']);
+   allow update: if next(request.resource.data,resource.data);
+  }
   match /retailIntelligence/{key} {
    function validOps(){
     let v=request.resource.data;
     return v.keys().hasOnly(['actor','updated','payload','rev']) && v.actor==request.auth.uid
-     && v.updated==request.time && v.rev is int && v.payload is string && v.payload.size()<=480000;
+     && v.updated==request.time && v.rev is int
+     && getAfter(/databases/$(database)/documents/operationHistory/$(key+'_'+string(v.rev))).data.record==v && v.payload is string && v.payload.size()<=480000;
    }
    allow get: if office();
    allow list: if office();
@@ -42,7 +67,7 @@ service cloud.firestore {
   match /staff/{email} {
    allow get: if admin() || (verified() && email == request.auth.token.email);
    allow list, delete: if admin();
-   allow create, update: if admin() && request.resource.data.keys().hasOnly(['branch','role']) && request.resource.data.get('role','cashier') in ['cashier','manager','finance'] && shopOK(request.resource.data.branch);
+   allow create, update: if admin() && request.resource.data.keys().hasOnly(['branch','role']) && request.resource.data.get('role','cashier') in ['cashier','manager','finance','director','auditor','dispatch','supervisor','rider','quality'] && shopOK(request.resource.data.branch);
   }
   function today(){return (request.time+duration.value(3,'h')).date();}
   function pad(n){return (n<10?'0':'')+string(n);}
@@ -115,7 +140,7 @@ service cloud.firestore {
     && getAfter(/databases/$(database)/documents/prices/$(string(request.resource.data.rev))).data.p==request.resource.data.p;
   }
   match /prices/{rev} {
-   allow read: if admin() || (verified() && exists(/databases/$(database)/documents/staff/$(request.auth.token.email)));
+   allow read: if admin() || (verified() && duty() in ['cashier','manager','finance']);
    allow create: if manager() && signed(request.resource.data) && request.resource.data.keys().hasOnly(['rev','p','reason','uid','created'])
     && string(request.resource.data.rev)==rev && listOK(request.resource.data.p)
     && request.resource.data.reason is string && request.resource.data.reason.size()>=5 && request.resource.data.reason.size()<=180
@@ -385,7 +410,7 @@ service cloud.firestore {
    allow create: if assigned(b) && closing(b,id,request.resource.data);
   }
   match /barcodes/{key}{
-   allow read: if verified() && (admin() || exists(/databases/$(database)/documents/staff/$(request.auth.token.email)));
+   allow read: if verified() && (admin() || duty() in ['cashier','manager','finance']);
    allow create,update: if manager() && key.matches('^[A-Z0-9-]{5,40}$') && request.resource.data.sku is int && request.resource.data.sku>=0 && request.resource.data.sku<23;
   }
   match /branches/{b}/voids/{id}{
@@ -407,7 +432,7 @@ service cloud.firestore {
    allow get: if assigned(b);
   }
   match /members/{card}{
-   allow get: if admin() || (verified() && exists(/databases/$(database)/documents/staff/$(request.auth.token.email)));
+   allow get: if admin() || (verified() && duty() in ['cashier','manager','finance']);
    allow create,update: if card.matches('^[A-Z0-9-]{8,40}$') && stampOK(request.resource.data,card);
   }
   match /branches/{b}/sales/{id} {
@@ -421,6 +446,15 @@ service cloud.firestore {
     && request.resource.data.total is int && request.resource.data.total > 0 && request.resource.data.change is int && request.resource.data.change>=0 && request.resource.data.change<100000
     && request.resource.data.items is list && request.resource.data.items.size()>0 && request.resource.data.items.size()<=19
     && request.resource.data.paidAt == request.time && request.resource.data.method in ['Cash','MTN MoMo','Airtel Money','Card'];
+  }
+  match /pickupStatus/{code} {
+   function mirror(d){
+    return code.matches('[a-f0-9]{32}') && seller(d.b) && d.keys().hasOnly(['status','updated','b']) && d.updated==request.time
+      && d.status==getAfter(/databases/$(database)/documents/branches/$(d.b)/orders/$(code)).data.status;
+   }
+   allow get: if code.matches('[a-f0-9]{32}');
+   allow create: if mirror(request.resource.data);
+   allow update: if resource.data.b==request.resource.data.b && mirror(request.resource.data);
   }
   match /branches/{b}/orders/{id} {
    // Handing over a pickup needs its paid sale in the same commit.

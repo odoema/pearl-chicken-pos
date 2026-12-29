@@ -42,6 +42,18 @@ $('mobile').hidden=!pos&&!count
 $('checkout').disabled=!count
 $('checkout').textContent=pos?(inDemo()?'Simulate payment':'Take payment'):'Review order →'
 $('extra').innerHTML=(pos&&may('sell')?'<button class=full onclick="stockCount()">Stock count</button>':'')+(count?'<button class=full onclick="cart=carts[+pos]={};render()">Clear basket</button>':'')+(pos?'<button class=full onclick="inventory()">Inventory & alerts</button><button class=full onclick="queueView()">Pickup queue</button><button class=full onclick="report()">Daily close & receipts</button>'+(isManager()?'<button class="full dark" onclick="dashboard(true)">Sales dashboard</button>'+(may('prices')?'<button class=full onclick="priceDesk()">Prices</button>':'')+(inDemo()||!may('staff')?'':'<button class="full dark" onclick="manage()">Staff & merchant codes</button>'):'')+' <small>'+(inDemo()?'DEMO · Changes reset on exit':'Shared branch records')+'</small>':'')
+if(!pos&&localStorage.savedBasket){
+ $('extra').insertAdjacentHTML('beforeend','<button class=full id=reorder>Load saved basket</button><button class=full id=forget>Forget saved basket</button>')
+ $('forget').onclick=()=>{localStorage.removeItem('savedBasket');render()}
+ $('reorder').onclick=()=>{
+  try{
+   const {items,labels}=JSON.parse(localStorage.savedBasket)
+   if(!Object.keys(items).length||Object.entries(items).some(([i,n],j)=>!products[i]?.[2]||!Number.isInteger(n)||n<1||n>99||JSON.stringify(products[i].slice(0,2))!==JSON.stringify(labels[j])))throw Error()
+   if(!total||confirm('Replace the current basket at '+shop+'?')){cart=carts[0]=items;render()}
+  }catch{alert('Saved products have changed. Please build a new basket.')}
+ }
+}
+if(!pos&&!demo)$('extra').insertAdjacentHTML('beforeend','<button class=full onclick="window.trackPickup?trackPickup():alert(\'Reconnect and reload to track a pickup.\')">Track pickup</button>')
 if(pos)window.tillPanel()
 }
 function show(title,body){modal.innerHTML='<div class=row><h2 tabindex=-1 autofocus>'+title+'</h2><button class=push aria-label="Close" onclick="modal.close()">×</button></div><hr>'+body;modal.showModal()}
@@ -49,9 +61,28 @@ function summary(){return '<p>'+lines(cart).join('<br>')+'</p><h3>'+shop+' · '+
 $('checkout').onclick=async()=>{
 if(pos){if($('checkout').textContent==='Open or resume shift')return registerView();$('checkout').disabled=true;const ok=await checkTill();render();if(!ok||!total)return}
 if(pos&&Object.keys(cart).some(estimate)&&!confirm('This basket includes estimated prices. Has the branch confirmed these amounts?'))return;if(!pos){
-const phone='+256'+(shops[shop]||713243632),body=['Pickup request · '+shop,...lines(cart),money(total),'Please confirm availability, price and pickup time.'].join('\n')
-show('Review pickup',summary()+(demo?'<p><b>Demonstration only.</b> Nothing is sent to the branch and no payment is taken.</p><button class="full dark" onclick="modal.close()">Back to shop</button>':'<p>Send the prepared SMS to '+(shops[shop]?shop:'the central office')+' and wait for confirmation. Pay at pickup. SMS charges may apply.</p><a class="red full" href="sms:'+phone+(/iPhone|iPad/.test(navigator.userAgent)?'&':'?')+'body='+encodeURIComponent(body)+'">Open SMS</a><a class=full href="tel:'+phone+'">Call '+phone+'</a><button class="full dark" onclick="wallet()">MTN MoMo / Airtel Money</button><button class=full id=copy>Copy request</button>'))
-if(!demo)$('copy').onclick=async()=>{await navigator.clipboard.writeText(body);$('copy').textContent='Copied'}
+const privateCode=demo?'':crypto.randomUUID().replaceAll('-','')
+const phone='+256'+(shops[shop]||713243632)
+show('Review pickup',summary()+(demo?'<p>Demo only. No request will be sent.</p>':'<p>Private pickup code · <b style="overflow-wrap:anywhere">'+privateCode+'</b></p><small>Keep the code from your sent message to track branch acknowledgement. No reservation until confirmed.</small><label>Preferred pickup · Uganda time<select id=slot><option>Next available</option></select></label><p>Send your request to '+(shops[shop]?shop:'the central office')+' and wait for price, stock and time confirmation. Pay at pickup. SMS charges may apply.</p><a class="red full" id=sms>Open SMS</a>'+(shops[shop]?'<a class=full id=wa target="_blank" rel="noopener noreferrer">Try branch on WhatsApp</a>':'')+'<a class=full href="tel:'+phone+'">Call '+phone+'</a><button class="full dark" onclick="wallet()">MTN MoMo / Airtel Money</button><button class=full id=copy>Copy request</button><button class=full id=saveBasket>Save basket on this device</button>'))
+if(!demo){
+ const slot=$('slot')
+ for(let i=1;i<=48;i++){
+  const when=new Date((Math.ceil(Date.now()/1800000)+i)*1800000)
+  const label=when.toLocaleString('en-GB',{timeZone:'Africa/Kampala',weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})
+  slot.add(new Option(label+' EAT',label+' EAT'))
+ }
+ const request=()=>['Pickup request · '+shop,'Pickup code '+privateCode,...lines(cart),money(total),'Preferred pickup: '+slot.value,'Please confirm availability, price and pickup time.'].join('\n')
+ slot.onchange=()=>{
+  const body=encodeURIComponent(request())
+  $('sms').href='sms:'+phone+(/iPhone|iPad/.test(navigator.userAgent)?'&':'?')+'body='+body
+  if($('wa'))$('wa').href='https://wa.me/'+phone.slice(1)+'?text='+body
+ }
+ slot.onchange()
+ $('copy').onclick=async()=>{try{await navigator.clipboard.writeText(request());$('copy').textContent='Copied'}catch{prompt('Copy pickup request',request())}}
+ $('saveBasket').onclick=()=>{
+  try{localStorage.setItem('savedBasket',JSON.stringify({items:cart,labels:Object.keys(cart).map(i=>products[i].slice(0,2))}));$('saveBasket').textContent='Saved · prices refresh when loaded';render()}catch{alert('Device storage unavailable.')}
+ }
+}
 return}
 show(inDemo()?'DEMO · Payment':'Payment',summary()+'<p>For mobile money, verify the amount and recipient in the merchant account before confirming. Pilot records only.</p><select id=method><option>Cash</option><option>MTN MoMo</option><option>Airtel Money</option><option>Card</option></select><div id=cash><label>Cash received · UGX<input type=number inputmode=numeric id=received></label><b id=change></b></div><button class="full red" id=finish>'+(inDemo()?'Simulate payment':'Confirm paid')+'</button>')
 function check(){let cash=$('method').value==='Cash',diff=Number($('received').value)-total;$('cash').hidden=!cash;$('change').textContent=diff<0?'Due '+money(-diff):'Change '+money(diff);$('finish').disabled=cash&&(diff<0||!Number.isSafeInteger(diff))}

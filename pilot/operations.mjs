@@ -1,4 +1,5 @@
 import {itemsOf,eat,nextDate,sum,niceDate} from './analytics.mjs'
+import {previewJournals} from './preview.mjs'
 import {details} from './inventory.mjs'
 
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
@@ -49,6 +50,7 @@ export function operations(c){
  const {root,names,products,source,map,from,to,today,demo,save,valid,back,books}=c
  const sales=Object.values(source).flatMap(x=>x.sales).filter(r=>{const d=eat(r.paidAt.toDate());return d>=from&&d<=to})
  const period=1+Math.round((Date.parse(to)-Date.parse(from))/86400000)
+ const previews=new Map()
  let data=c.records,b=c.branch||'Mukono',tab=0,busy=false,trace=''
  const $=id=>document.getElementById(id)
  const labels=products.map(([n,w])=>n+' · '+w)
@@ -141,6 +143,14 @@ export function operations(c){
   if(tab===0){
    const salesTotal=add(rows,x=>x.amount),open=group(data,'case').filter(x=>x.state!=='Resolved')
    html=metric([card('Network sales',money(salesTotal),period+' days · '+names.length+' tills'),card('Receipts',sales.length.toLocaleString('en-US'),'Selected sales period'),card('Quality reviews',group(data,'temp').filter(x=>x.state==='Review').length,'Network · open'),card('Customer cases',open.length,'Network · unresolved')])
+   const stockRows=names.flatMap(n=>products.map((_,i)=>details(map[n],i,today,nextDate(today,3))))
+   html+='<h2>Today’s exceptions · EAT</h2>'+metric([
+    card('Cash less verified',inRange?money(add(rows,x=>x.cash-x.verified)):'Outside range','Gross receipts · review timing'),
+    card('Low stock',stockRows.filter(x=>x.low).length,'Product and location pairs'),
+    card('Due within 3 days',add(stockRows,x=>x.soon),'Available packs'),
+    card('On hold',add(stockRows,x=>x.held),'Packs in quarantine')])
+   html+=btn('t4','Inspect batch holds')+btn('t2','Plan replenishment')
+   if(inRange)html+=rows.filter(x=>x.cash!==x.verified).sort((a,b)=>Math.abs(b.cash-b.verified)-Math.abs(a.cash-a.verified)).slice(0,5).map(x=>'<button data-shop="'+esc(x.name)+'">'+esc(x.name)+' · '+money(x.cash-x.verified)+'</button>').join('')
    html+='<h2>Branch contribution</h2><p>Gross contribution uses sales less recorded VAT and cost of sales. For net results including expenses and credits, use Accounting.</p>'+btn('books','Branch profit & loss','dark')
    html+='<div class="opRanks">'+rows.sort((a,b)=>b.amount-a.amount).map(r=>'<button data-shop="'+esc(r.name)+'"><b>'+esc(r.name)+'</b><span>'+money(r.amount)+'</span><meter min="0" max="'+Math.max(1,...rows.map(x=>x.amount))+'" value="'+r.amount+'"></meter><small>Gross contribution · '+(r.margin==null?'Cost missing':money(r.margin))+'</small></button>').join('')+'</div>'
   }
@@ -251,7 +261,13 @@ export function operations(c){
    html+=csv('Power BI stock',[['Workspace','DateEAT','Branch','Item','Batch','Expiry','Packs'],...names.flatMap(n=>Object.entries(map[n].lots).map(([k,l])=>[c.mode,today,n,price(l.sku),l.code,l.expiry,map[n].qty[k]]))])
    html+=csv('Operations history',[['Workspace','Location','Date','Type','ID','Record'],...data.map(x=>[c.mode,x.b,x.date,x.type,x.id,JSON.stringify(x)])])
    html+='<p>For one daily file covering every shop, open Accounting and choose Business Central.</p><h2>Business Central · '+esc(b)+' receipt detail</h2>'
-   const lines=focus.flatMap(c.journal)
+   const groups=focus.map(r=>c.journal(r)),lines=groups.flat()
+   if(mapRows&&groups.length)html+=action('Run local journal check',()=>{
+    if(!previews.has(b))previews.set(b,new Map())
+    const r=previewJournals(groups,mapRows,previews.get(b))
+    c.show('Journal rehearsal',val(b,'This session only','No posting')+val(r.ready+' ready',r.duplicate+' already checked',r.rejected+' rejected')+r.issues.map(x=>val(x)).join(''))
+   })
+
    const codes=[...new Set(lines.map(l=>String(l.a)))]
    if(codes.length)html+=action('Map finance codes',()=>form('Stage account mappings',[field('dimension','Branch dimension','text',mapRows?.dimension||b),...codes.map(k=>field('gl'+k,k+' · '+c.coa[k],'text',mapRows?.['gl'+k]||''))],o=>update('mapping',o,mapRows)))
    if(mapRows&&codes.length&&codes.every(k=>mapRows['gl'+k]))html+=csv('BC journal staging',[['Workspace','Posting Date','Document No.','Account No.','Branch Dimension','Debit UGX','Credit UGX'],...lines.map(l=>[c.mode,l.date,l.id,mapRows['gl'+l.a],mapRows.dimension,Math.max(0,l.v),Math.max(0,-l.v)])])
